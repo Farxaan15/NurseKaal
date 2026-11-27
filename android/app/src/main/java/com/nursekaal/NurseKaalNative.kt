@@ -52,22 +52,23 @@ class NurseKaalPackage : ReactPackage {
 
         android.util.Log.i(
             "NurseKaalNative",
-            "Registering extraction and notification modules"
+            "Registering extraction, notifications and alarms"
         )
 
         return listOf(
             NurseKaalNative(context),
-            ShiftNotificationModule(context)
+            ShiftNotificationModule(context),
+            NurseKaalAlarmModule(context)
         )
     }
 
     override fun createViewManagers(
         context: ReactApplicationContext
     ): List<ViewManager<*, *>> {
+
         return emptyList()
     }
 }
-
 
 // ==================================================
 // NATIVE MODULE

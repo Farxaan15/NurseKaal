@@ -54,6 +54,14 @@ import {
   onAuthStateChanged,
 } from '@react-native-firebase/auth';
 
+import {
+  alarmModuleAvailable,
+  canScheduleAlarms,
+  requestAlarmAccess,
+  scheduleTestAlarm,
+  cancelTestAlarm,
+} from './src/alarms';
+
 
 const { monthly, daily } = require('./src/localExtraction');
 
@@ -3364,6 +3372,96 @@ function renderCalendar() {
 </Card>
 
 
+
+<Card>
+
+  <View style={S.wakeAlarmHeader}>
+
+    <View style={S.wakeAlarmIcon}>
+      <AlarmClock
+        size={26}
+        color="#087F75"
+        strokeWidth={2}
+      />
+    </View>
+
+    <View style={S.flexOne}>
+
+      <Text style={S.title}>
+        Wake-up alarms
+      </Text>
+
+      <Text style={S.muted}>
+        Native Android alarm system
+      </Text>
+
+    </View>
+
+  </View>
+
+  <View style={S.wakeAlarmInfo}>
+
+    <Text style={S.wakeAlarmInfoText}>
+      Test your alarm sound and vibration
+      before enabling automatic roster alarms.
+    </Text>
+
+  </View>
+
+  <View style={S.wakeAlarmFeatureRow}>
+
+    <Text style={S.muted}>
+      Alarm sound
+    </Text>
+
+    <Text style={S.wakeAlarmValue}>
+      System default
+    </Text>
+
+  </View>
+
+  <View style={S.wakeAlarmFeatureRow}>
+
+    <Text style={S.muted}>
+      Vibration
+    </Text>
+
+    <Text style={S.wakeAlarmValue}>
+      Enabled
+    </Text>
+
+  </View>
+
+  <View style={S.wakeAlarmFeatureRow}>
+
+    <Text style={S.muted}>
+      Ringing timeout
+    </Text>
+
+    <Text style={S.wakeAlarmValue}>
+      2 minutes
+    </Text>
+
+  </View>
+
+  <Button
+    title="Test alarm in 30 seconds"
+    onPress={handleTestAlarm}
+  />
+
+  <Button
+    title="Cancel or stop test alarm"
+    secondary
+    onPress={handleCancelTestAlarm}
+  />
+
+  <Text style={S.wakeAlarmHint}>
+    The test alarm uses your phone's alarm
+    volume and works without internet.
+  </Text>
+
+</Card>
+
      
 
 
@@ -3802,6 +3900,106 @@ function renderCalendar() {
       </View>
     </SafeAreaView>
   );
+
+
+
+
+
+async function handleTestAlarm() {
+  try {
+    if (!alarmModuleAvailable()) {
+      Alert.alert(
+        'Alarm module unavailable',
+        'Rebuild the Android application first.',
+      );
+
+      return;
+    }
+
+    const allowed =
+      await canScheduleAlarms();
+
+    if (!allowed) {
+      Alert.alert(
+        'Allow wake-up alarms',
+
+        'NurseKaal needs Android Alarms & reminders access to ring at the correct time. Enable access, return to NurseKaal and press Test alarm again.',
+
+        [
+          {
+            text: 'Cancel',
+            style: 'cancel',
+          },
+          {
+            text: 'Open settings',
+
+            onPress: async () => {
+              try {
+                await requestAlarmAccess();
+              } catch (permissionError) {
+                Alert.alert(
+                  'Permission error',
+                  String(permissionError),
+                );
+              }
+            },
+          },
+        ],
+      );
+
+      return;
+    }
+
+    const triggerAt =
+      await scheduleTestAlarm(30);
+
+    const timeText =
+      new Date(triggerAt)
+        .toLocaleTimeString(
+          'en-US',
+          {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          },
+        );
+
+    Alert.alert(
+      'Test alarm scheduled',
+
+      `Your alarm will ring at ${timeText}.\n\nLock your phone now to test the sound and vibration.`,
+    );
+
+  } catch (alarmError) {
+    Alert.alert(
+      'Alarm error',
+      String(
+        alarmError?.message ||
+        alarmError,
+      ),
+    );
+  }
+}
+
+async function handleCancelTestAlarm() {
+  try {
+    await cancelTestAlarm();
+
+    Alert.alert(
+      'Alarm cancelled',
+      'The test alarm has been stopped.',
+    );
+
+  } catch (cancelError) {
+    Alert.alert(
+      'Alarm error',
+      String(cancelError),
+    );
+  }
+}
+
+
+
 }
 
 // --------------------------------------------------
@@ -4683,6 +4881,59 @@ calendarChipActive: {
 
 calendarChipInactive: {
   borderWidth: 1,
+},
+
+// ==========================================
+// WAKE-UP ALARM SETTINGS
+// ==========================================
+
+wakeAlarmHeader: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: 12,
+},
+
+wakeAlarmIcon: {
+  width: 54,
+  height: 54,
+  borderRadius: 17,
+  backgroundColor: '#E0F2EC',
+  alignItems: 'center',
+  justifyContent: 'center',
+},
+
+wakeAlarmInfo: {
+  backgroundColor: '#EDF7F4',
+  borderWidth: 1,
+  borderColor: '#D4E8DF',
+  borderRadius: 13,
+  padding: 12,
+},
+
+wakeAlarmInfoText: {
+  fontSize: 13,
+  color: '#216B46',
+  lineHeight: 21,
+},
+
+wakeAlarmFeatureRow: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  paddingVertical: 5,
+  gap: 10,
+},
+
+wakeAlarmValue: {
+  fontSize: 13,
+  fontWeight: '700',
+  color: '#132E38',
+},
+
+wakeAlarmHint: {
+  fontSize: 11,
+  color: '#647985',
+  lineHeight: 18,
 },
 
 });
