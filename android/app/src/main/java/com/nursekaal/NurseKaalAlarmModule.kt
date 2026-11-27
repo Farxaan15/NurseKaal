@@ -1,4 +1,3 @@
-
 package com.nursekaal
 
 import android.Manifest
@@ -32,6 +31,7 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import android.content.IntentFilter
 
 // ==========================================
 // NATIVE ALARM SCHEDULER
@@ -211,6 +211,7 @@ class NurseKaalAlarmReceiver : BroadcastReceiver() {
 // ==========================================
 
 class NurseKaalAlarmService : Service() {
+
 companion object {
 
     const val CHANNEL_ID =
@@ -218,11 +219,11 @@ companion object {
 
     private const val NOTIFICATION_ID = 25002
 
-    private const val ACTION_DISMISS =
-        "com.nursekaal.alarm.DISMISS"
+   const val ACTION_DISMISS =
+    "com.nursekaal.alarm.DISMISS"
 
-    private const val ACTION_SNOOZE =
-        "com.nursekaal.alarm.SNOOZE"
+const val ACTION_SNOOZE =
+    "com.nursekaal.alarm.SNOOZE"
 
     private const val SNOOZE_REQUEST_CODE = 25005
 
@@ -258,8 +259,22 @@ companion object {
 
     private var player: MediaPlayer? = null
 
-    private var activeSettings =
-    NurseKaalAlarmSettings()
+    private var activeSettings = NurseKaalAlarmSettings()
+
+    private var screenReceiverRegistered = false
+
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (
+                intent.action == Intent.ACTION_SCREEN_OFF &&
+                NurseKaalAlarmAudio.ringing &&
+                NurseKaalAlarmScreenState.powerSnoozeArmed
+            ) {
+                Log.i("NurseKaalAlarm", "Screen switched off: snoozing alarm")
+                snoozeActiveAlarm()
+            }
+        }
+    }
 
     private var vibrator: Vibrator? = null
 
@@ -283,21 +298,105 @@ companion object {
         intent: Intent?
     ): IBinder? = null
 
-    override fun onStartCommand(
-        intent: Intent?,
-        flags: Int,
-        startId: Int
-    ): Int {
+
+
+@Suppress("DEPRECATION")
+private fun startScreenOffMonitoring() {
+
+    if (screenReceiverRegistered) {
+        return
+    }
+
+    NurseKaalAlarmScreenState
+        .powerSnoozeArmed = false
+
+    try {
+
+        val filter = IntentFilter(
+            Intent.ACTION_SCREEN_OFF
+        )
+
+        if (Build.VERSION.SDK_INT >= 33) {
+
+            registerReceiver(
+
+                screenOffReceiver,
+
+                filter,
+
+                Context.RECEIVER_NOT_EXPORTED
+            )
+
+        } else {
+
+            registerReceiver(
+                screenOffReceiver,
+                filter
+            )
+        }
+
+        screenReceiverRegistered = true
+
+        Log.i(
+            "NurseKaalAlarm",
+            "Power button snooze monitoring enabled"
+        )
+
+    } catch (e: Exception) {
+
+        Log.e(
+            "NurseKaalAlarm",
+            "Could not monitor screen state",
+            e
+        )
+    }
+}
+
+private fun stopScreenOffMonitoring() {
+
+    NurseKaalAlarmScreenState
+        .powerSnoozeArmed = false
+
+    if (!screenReceiverRegistered) {
+        return
+    }
+
+    try {
+
+        unregisterReceiver(
+            screenOffReceiver
+        )
+
+    } catch (e: Exception) {
+
+        Log.w(
+            "NurseKaalAlarm",
+            "Screen receiver already unregistered",
+            e
+        )
+
+    } finally {
+
+        screenReceiverRegistered = false
+    }
+}
 
 
 
-if (intent?.action == ACTION_SNOOZE) {
+
+private fun snoozeActiveAlarm() {
+
+    if (!NurseKaalAlarmAudio.ringing) {
+        return
+    }
 
     try {
 
         val snoozeAt =
             System.currentTimeMillis() +
-                activeSettings.snoozeMinutes * 60000L
+
+                activeSettings.snoozeMinutes *
+                    60000L
 
         NurseKaalAlarmScheduler.scheduleTest(
             this,
@@ -306,7 +405,8 @@ if (intent?.action == ACTION_SNOOZE) {
 
         Log.i(
             "NurseKaalAlarm",
-            "Alarm snoozed for $activeSettings.snoozeMinutes minute(s)"
+            "Alarm snoozed for " +
+                "${activeSettings.snoozeMinutes} minute(s)"
         )
 
         stopRinging()
@@ -321,70 +421,60 @@ if (intent?.action == ACTION_SNOOZE) {
             e
         )
 
-        // Keep the current alarm ringing
-        // if scheduling the snooze fails.
+        // Keep ringing if scheduling fails.
+        // Never silently lose a wake-up alarm.
     }
-
-    return START_NOT_STICKY
 }
 
 
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int
+    ): Int {
+        if (intent?.action == ACTION_SNOOZE) {
+            if (NurseKaalAlarmAudio.ringing) {
+                snoozeActiveAlarm()
+            } else {
+                stopSelf()
+            }
+            return START_NOT_STICKY
+        }
+
         if (intent?.action == ACTION_DISMISS) {
-
-            Log.i(
-                "NurseKaalAlarm",
-                "Alarm dismissed"
-            )
-
+            Log.i("NurseKaalAlarm", "Alarm dismissed")
+            stopRinging()
             stopSelf()
-
             return START_NOT_STICKY
         }
 
-        if (
-            intent?.action !=
-            NurseKaalAlarmScheduler.ACTION_RING
-        ) {
-
+        if (intent?.action != NurseKaalAlarmScheduler.ACTION_RING) {
             stopSelf()
-
             return START_NOT_STICKY
         }
 
-        activeSettings =
-        NurseKaalAlarmPreferences.load(this)
+        stopRinging()
+        activeSettings = NurseKaalAlarmPreferences.load(this)
+        NurseKaalAlarmPreview.stop()
+        createChannel(this)
 
-    NurseKaalAlarmPreview.stop()
+        // Set the ringing state before publishing the full-screen intent.
+        // The alarm activity checks this state in onCreate().
+        NurseKaalAlarmAudio.ringing = true
+        startScreenOffMonitoring()
 
-    createChannel(this)
+        startForeground(NOTIFICATION_ID, buildNotification())
 
-    startForeground(
-        NOTIFICATION_ID,
-        buildNotification()
-    )
+        acquireWakeLock()
+        startSound()
 
-    stopRinging()
+        if (activeSettings.vibration) {
+            startVibration()
+        }
 
-    NurseKaalAlarmAudio.ringing = true
+        handler.postDelayed(timeout, activeSettings.ringMinutes * 60000L)
 
-    acquireWakeLock()
-
-    startSound()
-
-    if (activeSettings.vibration) {
-        startVibration()
-    }
-
-    handler.postDelayed(
-        timeout,
-        activeSettings.ringMinutes * 60000L
-    )
-
-        Log.i(
-            "NurseKaalAlarm",
-            "Ringing service started"
-        )
-
+        Log.i("NurseKaalAlarm", "Ringing service started")
         return START_NOT_STICKY
     }
 
@@ -426,14 +516,17 @@ if (intent?.action == ACTION_SNOOZE) {
                     PendingIntent.FLAG_IMMUTABLE
             )
 
-        val openIntent = Intent(
+      val openIntent = Intent(
             this,
-            MainActivity::class.java
+            NurseKaalAlarmActivity::class.java
         ).apply {
 
             addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
             )
         }
 
@@ -497,6 +590,44 @@ if (intent?.action == ACTION_SNOOZE) {
                 "Dismiss",
                 dismissPendingIntent
             )
+
+
+        val notificationManager =
+            getSystemService(
+                Context.NOTIFICATION_SERVICE
+            ) as NotificationManager
+
+        val fullScreenAllowed =
+            if (Build.VERSION.SDK_INT >= 34) {
+
+                notificationManager
+                    .canUseFullScreenIntent()
+
+            } else {
+
+                true
+            }
+
+        if (fullScreenAllowed) {
+
+            builder.setFullScreenIntent(
+                openPendingIntent,
+                true
+            )
+
+            Log.i(
+                "NurseKaalAlarm",
+                "Full-screen alarm intent attached"
+            )
+
+        } else {
+
+            Log.w(
+                "NurseKaalAlarm",
+                "Full-screen alarm permission unavailable"
+            )
+        }
+
 
         if (Build.VERSION.SDK_INT >= 31) {
 
@@ -731,6 +862,10 @@ private fun startSound() {
 
     private fun stopRinging() {
 
+        NurseKaalAlarmAudio.ringing = false
+
+        stopScreenOffMonitoring()
+
        handler.removeCallbacksAndMessages(null)
 
         try {
@@ -781,10 +916,42 @@ private fun startSound() {
 
 class NurseKaalAlarmModule(
     private val context: ReactApplicationContext
+
 ) : ReactContextBaseJavaModule(context) {
 
     override fun getName(): String =
         "NurseKaalAlarms"
+
+    @ReactMethod
+    fun requestFullScreenAlarmAccess(promise: Promise) {
+        try {
+            if (Build.VERSION.SDK_INT < 34) {
+                promise.resolve(true)
+                return
+            }
+
+            val manager = context.getSystemService(
+                Context.NOTIFICATION_SERVICE
+            ) as NotificationManager
+
+            if (manager.canUseFullScreenIntent()) {
+                promise.resolve(true)
+                return
+            }
+
+            val intent = Intent(
+                Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+
+            context.startActivity(intent)
+            promise.resolve(false)
+        } catch (e: Exception) {
+            promise.reject("FULL_SCREEN_PERMISSION_ERROR", e.message, e)
+        }
+    }
 
     @ReactMethod
     fun canScheduleExactAlarms(

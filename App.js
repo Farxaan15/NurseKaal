@@ -60,9 +60,11 @@ import {
   requestAlarmAccess,
   scheduleTestAlarm,
   cancelTestAlarm,
+  requestFullScreenAlarmAccess,
 } from './src/alarms';
 
 import AlarmPreferences from './src/AlarmPreferences';
+
 
 
 const { monthly, daily } = require('./src/localExtraction');
@@ -3428,6 +3430,14 @@ function renderCalendar() {
 
   <View style={S.wakeAlarmFeatureRow} />
 
+
+  <Button
+    title="Enable full-screen alarms"
+    secondary
+    onPress={handleFullScreenAlarmAccess}
+  />
+
+
   <Button
     title="Test alarm in 30 seconds"
     onPress={handleTestAlarm}
@@ -3886,7 +3896,27 @@ function renderCalendar() {
   );
 
 
+async function handleFullScreenAlarmAccess() {
+  try {
+    const allowed =
+      await requestFullScreenAlarmAccess();
 
+    if (allowed) {
+      Alert.alert(
+        'Full-screen alarms enabled',
+        'NurseKaal has permission to display alarms over the lock screen.',
+      );
+    }
+  } catch (fullScreenError) {
+    Alert.alert(
+      'Alarm permission',
+      String(
+        fullScreenError?.message ||
+          fullScreenError,
+      ),
+    );
+  }
+}
 
 
 async function handleTestAlarm() {

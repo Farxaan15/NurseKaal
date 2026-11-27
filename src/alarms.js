@@ -95,3 +95,13 @@ export async function cancelTestAlarm() {
   return requireAlarmModule()
     .cancelTestAlarm();
 }
+
+
+export async function requestFullScreenAlarmAccess() {
+  if (Platform.OS !== 'android') {
+    return false;
+  }
+
+  return requireAlarmModule()
+    .requestFullScreenAlarmAccess();
+}
