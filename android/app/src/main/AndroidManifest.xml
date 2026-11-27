@@ -136,5 +136,17 @@
             
 
 
+        <!-- Mission 7: silent notification refresh (not a ringing alarm) -->
+    <receiver
+        android:name=".NurseKaalShiftRefreshReceiver"
+        android:enabled="true"
+        android:exported="false"
+        android:directBootAware="false">
+        <intent-filter>
+            <action android:name="android.intent.action.TIME_SET" />
+            <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+        </intent-filter>
+    </receiver>
+
     </application>
 </manifest>

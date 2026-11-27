@@ -45,9 +45,9 @@ import { login, logout } from './src/auth';
 
 import {
   requestNotificationPermission,
-  syncShiftNotification,
   notificationModuleAvailable,
 } from './src/notifications';
+import {syncBackgroundNotifications} from './src/backgroundNotifications';
 
 import {
   getAuth,
@@ -1614,63 +1614,25 @@ const notificationTodayKey = (() => {
 })();
 
 useEffect(() => {
-
-  if (!ready) {
+  if (!rosterStorageLoaded) {
     return;
   }
-
   const refresh = () => {
-
-    const initialNow = new Date();
-
-    const todayKey = [
-      initialNow.getFullYear(),
-      String(initialNow.getMonth() + 1).padStart(2, '0'),
-      String(initialNow.getDate()).padStart(2, '0'),
-    ].join('-');
-
-    const upcomingShift = upcoming(
-      data.shifts,
-      profile,
-      Date.now(),
-    );
-
-    const todayShift =
-      data.shifts[todayKey] || null;
-
-    syncShiftNotification(
-      upcomingShift,
-      profile,
-      todayShift,
-    ).catch(error => {
-
+    syncBackgroundNotifications(data.shifts, profile).catch(error => {
       if (__DEV__) {
-
-        console.warn(
-          '[NurseKaal] Notification error:',
-          error.message,
-        );
+        console.warn('[NurseKaal] Notification sync failed:', error.message);
       }
     });
   };
-
   refresh();
-
-  const subscription =
-    AppState.addEventListener(
-      'change',
-      state => {
-
-        if (state === 'active') {
-          refresh();
-        }
-      },
-    );
-
+  const subscription = AppState.addEventListener('change', state => {
+    if (state === 'active') {
+      refresh();
+    }
+  });
   return () => subscription.remove();
-
 }, [
-  ready,
+  rosterStorageLoaded,
   data.shifts,
   profile,
   notificationStart,
@@ -3505,13 +3467,9 @@ function renderCalendar() {
 
       try {
           if (profile.notificationsEnabled) {
-            await editProfile(
-              'notificationsEnabled',
-              false,
-            );
-
-            return;
-          }
+          await editProfile('notificationsEnabled', false);
+          return;
+        }
 
         if (!notificationModuleAvailable()) {
 
@@ -3592,27 +3550,11 @@ function renderCalendar() {
           return;
         }
 
-       const notificationNow = new Date();
-
-        const todayKey = [
-          notificationNow.getFullYear(),
-          String(notificationNow.getMonth() + 1).padStart(2, '0'),
-          String(notificationNow.getDate()).padStart(2, '0'),
-        ].join('-');
-
-        const shift = upcoming(
-          data.shifts,
-          profile,
-          Date.now(),
-        );
-
-        
-        const success =
-          await syncShiftNotification(
-            shift,
-            profile,
-            data.shifts[todayKey],
-          );
+       if (!rosterStorageLoaded) {
+          Alert.alert('Schedule unavailable', 'Your saved roster could not be loaded.');
+          return;
+        }
+        const success = await syncBackgroundNotifications(data.shifts, profile);
 
         Alert.alert(
           success
