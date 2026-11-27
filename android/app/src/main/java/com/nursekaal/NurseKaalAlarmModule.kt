@@ -214,6 +214,13 @@ class NurseKaalAlarmService : Service() {
 
     companion object {
 
+        private const val ACTION_SNOOZE =
+    "com.nursekaal.alarm.SNOOZE"
+
+    private const val SNOOZE_MINUTES = 1L
+
+    private const val SNOOZE_REQUEST_CODE = 25005
+
         const val CHANNEL_ID =
             "nursekaal_wakeup_alarm"
 
@@ -293,6 +300,46 @@ class NurseKaalAlarmService : Service() {
         startId: Int
     ): Int {
 
+
+
+if (intent?.action == ACTION_SNOOZE) {
+
+    try {
+
+        val snoozeAt =
+            System.currentTimeMillis() +
+                SNOOZE_MINUTES * 60000L
+
+        NurseKaalAlarmScheduler.scheduleTest(
+            this,
+            snoozeAt
+        )
+
+        Log.i(
+            "NurseKaalAlarm",
+            "Alarm snoozed for $SNOOZE_MINUTES minute(s)"
+        )
+
+        stopRinging()
+
+        stopSelf()
+
+    } catch (e: Exception) {
+
+        Log.e(
+            "NurseKaalAlarm",
+            "Could not snooze alarm",
+            e
+        )
+
+        // Keep the current alarm ringing
+        // if scheduling the snooze fails.
+    }
+
+    return START_NOT_STICKY
+}
+
+
         if (intent?.action == ACTION_DISMISS) {
 
             Log.i(
@@ -347,7 +394,23 @@ class NurseKaalAlarmService : Service() {
     // ACTIVE ALARM NOTIFICATION
     // ======================================
 
-    private fun buildNotification(): Notification {
+        private fun buildNotification(): Notification {
+
+            val snoozeIntent = Intent(
+        this,
+        NurseKaalAlarmService::class.java
+    ).apply {
+        action = ACTION_SNOOZE
+    }
+
+    val snoozePendingIntent =
+        PendingIntent.getService(
+            this,
+            SNOOZE_REQUEST_CODE,
+            snoozeIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE
+        )
 
         val dismissIntent = Intent(
             this,
@@ -424,6 +487,13 @@ class NurseKaalAlarmService : Service() {
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
             .setContentIntent(openPendingIntent)
+            
+            
+            .addAction(
+                android.R.drawable.ic_lock_idle_alarm,
+                "Snooze ${SNOOZE_MINUTES}m",
+                snoozePendingIntent
+            )
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
                 "Dismiss",
