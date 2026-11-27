@@ -6,7 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 
-/** Only re-arms AlarmManager entries; never starts the ringing service from boot. */
+/** Re-arms alarms and restores the saved shift notification; never starts ringing from boot. */
 class NurseKaalAlarmRecoveryReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
@@ -21,9 +21,16 @@ class NurseKaalAlarmRecoveryReceiver : BroadcastReceiver() {
             Thread({
                 try {
                     Log.i("NurseKaalAlarm", "Roster recovery requested: $action")
-                    NurseKaalRosterAlarms.restoreFutureAlarms(appContext)
-                } catch (e: Exception) {
-                    Log.e("NurseKaalAlarm", "Roster recovery failed", e)
+                    try {
+                        NurseKaalRosterAlarms.restoreFutureAlarms(appContext)
+                    } catch (e: Exception) {
+                        Log.e("NurseKaalAlarm", "Roster recovery failed", e)
+                    }
+                    try {
+                        NurseKaalShiftNotification.restore(appContext)
+                    } catch (e: Exception) {
+                        Log.e("NurseKaalShiftNotice", "Shift notification recovery failed", e)
+                    }
                 } finally {
                     result.finish()
                 }

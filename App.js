@@ -3504,16 +3504,14 @@ function renderCalendar() {
     onPress={async () => {
 
       try {
+          if (profile.notificationsEnabled) {
+            await editProfile(
+              'notificationsEnabled',
+              false,
+            );
 
-        if (profile.notificationsEnabled) {
-
-         await editProfile(
-          'notificationsEnabled',
-          true,
-        );
-
-          return;
-        }
+            return;
+          }
 
         if (!notificationModuleAvailable()) {
 
