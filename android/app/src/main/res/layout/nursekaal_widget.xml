@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/nk_widget_root"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:gravity="center_vertical">
+    <!-- Keep the colored card content-sized even if the launcher allocates extra height. -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:background="@drawable/nursekaal_widget_background"
+        android:paddingLeft="12dp" android:paddingRight="12dp"
+        android:paddingTop="8dp" android:paddingBottom="8dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical">
+            <TextView android:id="@+id/nk_widget_header" android:layout_width="0dp"
+                android:layout_weight="1" android:layout_height="wrap_content"
+                android:text="NURSEKAAL · NEXT DUTY" android:textColor="#A5DFD4"
+                android:textSize="12sp" android:textStyle="bold" android:includeFontPadding="false"
+                android:maxLines="1" android:ellipsize="end" />
+            <TextView android:id="@+id/nk_widget_footer" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:layout_marginLeft="4dp"
+                android:text="UTC+03:00" android:textColor="#A5DFD4" android:textSize="12sp"
+                android:includeFontPadding="false" android:maxLines="1" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="3dp">
+            <ImageView android:id="@+id/nk_widget_icon" android:layout_width="34dp"
+                android:layout_height="34dp" android:src="@drawable/nursekaal_widget_night"
+                android:contentDescription="Shift type" />
+            <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                android:orientation="vertical" android:layout_marginLeft="6dp">
+                <TextView android:id="@+id/nk_widget_title" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:text="Night duty" android:textColor="#FFFFFF"
+                    android:textSize="22sp" android:textStyle="bold" android:includeFontPadding="false"
+                    android:maxLines="1" android:ellipsize="end" />
+                <TextView android:id="@+id/nk_widget_date" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:text="Thu, 03 Dec · 7:00 PM"
+                    android:textColor="#D6E8E6" android:textSize="19sp" android:includeFontPadding="false"
+                    android:maxLines="1" android:ellipsize="end" />
+            </LinearLayout>
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical"
+            android:background="@drawable/nursekaal_widget_wake_panel" android:layout_marginTop="3dp"
+            android:paddingLeft="7dp" android:paddingRight="7dp" android:paddingTop="4dp" android:paddingBottom="4dp">
+            <ImageView android:id="@+id/nk_widget_wake_icon" android:layout_width="12dp"
+                android:layout_height="12dp" android:src="@drawable/nursekaal_widget_clock"
+                android:contentDescription="Planned wake-up" />
+            <TextView android:id="@+id/nk_widget_wake" android:layout_width="0dp"
+                android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginLeft="4dp"
+                android:text="Wake-up plan · 5:30 PM" android:textColor="#FFFFFF" android:textSize="14sp"
+                android:textStyle="bold" android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

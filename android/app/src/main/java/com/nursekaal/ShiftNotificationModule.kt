@@ -365,6 +365,16 @@ class ShiftNotificationModule(private val context: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun syncWidgetPlan(json: String, promise: Promise) {
+        try {
+            promise.resolve(NurseKaalWidgetStore.sync(context.applicationContext, JSONObject(json)))
+        } catch (e: Exception) {
+            Log.e("NurseKaalWidget", "Widget plan sync failed", e)
+            promise.reject("WIDGET_PLAN_ERROR", e.message, e)
+        }
+    }
+
+    @ReactMethod
     fun syncNotificationPlan(json: String, promise: Promise) {
         try {
             promise.resolve(NurseKaalShiftNotification.syncPlan(context.applicationContext, JSONObject(json)))

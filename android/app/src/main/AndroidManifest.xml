@@ -148,5 +148,17 @@
         </intent-filter>
     </receiver>
 
+        <!-- Mission 8: native home-screen schedule widget -->
+    <receiver android:name=".NurseKaalWidgetProvider" android:label="NurseKaal - Next duty"
+        android:exported="false" android:directBootAware="false">
+        <intent-filter>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            <action android:name="android.intent.action.BOOT_COMPLETED" />
+            <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            <action android:name="android.intent.action.TIME_SET" />
+            <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+        </intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/nursekaal_widget_info" />
+    </receiver>
     </application>
 </manifest>
