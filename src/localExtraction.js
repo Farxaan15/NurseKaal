@@ -1,4 +1,7 @@
 const {cleanRosterName} = require('./identity');
+const {
+  extractDailyAssignment,
+} = require('./dailyExtraction');
 
 const {
   extractMonthly,
@@ -234,105 +237,17 @@ function monthly(pages, profile, year, month) {
 // Daily assignment extraction
 // ---------------------------------------------
 
+// ---------------------------------------------
+// Daily assignment extraction
+// ---------------------------------------------
+
 function daily(pages, profile, date, code) {
-  if (
-    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-    !Number.isFinite(Date.parse(date)) ||
-    new Date(date).toISOString().slice(0, 10) !== date
-  ) {
-    throw Error('Enter a valid duty date.');
-  }
-
-  if (
-    !['day', 'night'].includes(
-      classify(code, profile.codes).kind,
-    )
-  ) {
-    throw Error('Choose D or N.');
-  }
-
-  const names = [
-    profile.name,
-    ...String(profile.aliases || '').split(','),
-  ]
-    .map(normalizeName)
-    .filter(Boolean);
-
-  const candidates = [];
-
-  for (const page of pages) {
-    const elements = page.elements || [];
-
-    for (const token of elements) {
-      const center =
-        (token.top + token.bottom) / 2;
-
-      const tolerance = Math.max(
-        2,
-        (token.bottom - token.top) * 0.55,
-      );
-
-      const row = elements
-        .filter(t =>
-          Math.abs(
-            (t.top + t.bottom) / 2 - center,
-          ) <= tolerance,
-        )
-        .sort((a, b) => a.left - b.left);
-
-      const text = normalizeName(
-        row.map(t => t.text).join(' '),
-      );
-
-      const idFound = row.some(
-        t => t.text.trim() === profile.id.trim(),
-      );
-
-      const nameFound = names.some(
-        n => (` ${text} `).includes(` ${n} `),
-      );
-
-      if (idFound || nameFound) {
-        candidates.push({
-          page: page.page,
-          id: idFound,
-          name: nameFound,
-        });
-      }
-    }
-  }
-
-  if (!candidates.length) {
-    throw Error(
-      'No employee ID or confirmed name alias found.',
-    );
-  }
-
-  const idFound = candidates.some(c => c.id);
-
-  return {
-    type: 'daily',
-
-    identity: idFound
-      ? 'id_found'
-      : 'name_found',
-
-    detectedId: idFound ? profile.id : '',
-    detectedName: 'Confirm from source',
-
-    warnings: [
-      'Daily station mapping requires confirmation.',
-    ],
-
-    records: [{
-      date,
-      code,
-      area: '',
-      uncertain: true,
-      evidence:
-        'Identity candidate found. Confirm duty area.',
-    }],
-  };
+  return extractDailyAssignment(
+    pages,
+    profile,
+    date,
+    code,
+  );
 }
 
 module.exports = { monthly, daily };

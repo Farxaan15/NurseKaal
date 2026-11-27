@@ -1,6 +1,6 @@
 ﻿
 package com.nursekaal
-
+import android.util.Log
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
@@ -49,7 +49,16 @@ class NurseKaalPackage : ReactPackage {
     override fun createNativeModules(
         context: ReactApplicationContext
     ): List<NativeModule> {
-        return listOf(NurseKaalNative(context))
+
+        android.util.Log.i(
+            "NurseKaalNative",
+            "Registering extraction and notification modules"
+        )
+
+        return listOf(
+            NurseKaalNative(context),
+            ShiftNotificationModule(context)
+        )
     }
 
     override fun createViewManagers(

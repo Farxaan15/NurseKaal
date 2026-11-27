@@ -30,45 +30,155 @@ function classify(raw, custom = {}) {
   };
 }
 
-function timing(date, shift, lead = 90, offset = 180) {
+
+function validShiftTime(value) {
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(
+    String(value || ''),
+  );
+}
+
+function resolveShift(raw, profile = {}) {
+  const shift = classify(
+    raw,
+    profile.codes,
+  );
+
+  const custom = profile.codes?.[shift.code];
+
+  // Explicit per-code configuration takes priority.
+  if (custom && validShiftTime(custom.time)) {
+    return shift;
+  }
+
+  if (shift.kind === 'day') {
+    return {
+      ...shift,
+
+      time: validShiftTime(profile.dayStart)
+        ? profile.dayStart
+        : '07:00',
+    };
+  }
+
+  if (shift.kind === 'night') {
+    return {
+      ...shift,
+
+      time: validShiftTime(profile.nightStart)
+        ? profile.nightStart
+        : '19:00',
+    };
+  }
+
+  return shift;
+}
+
+function timing(
+  date,
+  shift,
+  lead = 90,
+  offset = 180,
+) {
+
   if (
-    !shift?.time ||
-    !['day', 'night', 'work'].includes(shift.kind)
+    !validShiftTime(shift?.time) ||
+    !['day', 'night', 'work'].includes(
+      shift.kind,
+    )
   ) {
     return null;
   }
 
-  const [y, m, d] = date.split('-').map(Number);
-  const [h, min] = shift.time.split(':').map(Number);
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+    !Number.isFinite(Date.parse(date)) ||
+    new Date(date).toISOString().slice(0, 10) !== date
+  ) {
+    return null;
+  }
+
+  const [y, m, d] =
+    date.split('-').map(Number);
+
+  const [h, min] =
+    shift.time.split(':').map(Number);
+
+  const parsedLead = Number(lead);
+  const parsedOffset = Number(offset);
+
+  const safeLead =
+    Number.isFinite(parsedLead) &&
+    parsedLead >= 0 &&
+    parsedLead <= 1440
+      ? parsedLead
+      : 90;
+
+  const safeOffset =
+    Number.isFinite(parsedOffset) &&
+    parsedOffset >= -720 &&
+    parsedOffset <= 840
+      ? parsedOffset
+      : 180;
 
   const start =
     Date.UTC(y, m - 1, d, h, min) -
-    offset * 60000;
+    safeOffset * 60000;
 
   return {
     start,
-    alarm: start - lead * 60000,
+    alarm: start - safeLead * 60000,
   };
 }
 
-function upcoming(shifts, profile, now = Date.now()) {
+function upcoming(
+  shifts,
+  profile,
+  now = Date.now(),
+) {
+
   return (
     Object.entries(shifts)
+
       .filter(([, shift]) => shift.confirmed)
-      .map(([date, shift]) => ({
-        date,
-        ...shift,
-        ...timing(
+
+      .map(([date, shift]) => {
+
+        const definition = resolveShift(
+          shift.code,
+          profile,
+        );
+
+        const times = timing(
           date,
-          classify(shift.code, profile.codes),
-          Number(profile.lead ?? 90),
-          Number(profile.offset ?? 180),
-        ),
-      }))
-      .filter(shift => shift.start > now)
-      .sort((a, b) => a.start - b.start)[0] || null
+          definition,
+          profile.lead ?? 90,
+          profile.offset ?? 180,
+        );
+
+        if (!times) {
+          return null;
+        }
+
+        return {
+          ...shift,
+          date,
+
+          ...times,
+        };
+      })
+
+      .filter(
+        shift =>
+          shift &&
+          shift.start > now,
+      )
+
+      .sort(
+        (a, b) => a.start - b.start,
+      )[0] || null
   );
 }
+
 
 function normalizeName(value) {
   return String(value || '')
@@ -614,4 +724,7 @@ module.exports = {
   upcoming,
   extractMonthly,
   normalizeName,
+
+  resolveShift,
+  validShiftTime,
 };

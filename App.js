@@ -1,11 +1,26 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import {recognizeDocument} from './src/nativeExtraction';
+
 import {
   House,
   CalendarDays,
   ScanLine,
   FolderOpen,
   Settings,
+  Sun,
+  Moon,
+  Coffee,
+  GraduationCap,
+  Palmtree,
+  Clock,
+  CircleDashed,
+  Minus,
+  ChevronLeft,
+  ChevronRight,
+  MapPin,
+  AlarmClock,
+  Pencil,
+  CalendarCheck,
 } from 'lucide-react-native';
 
 import {
@@ -28,9 +43,29 @@ import { load, save, initial } from './src/storage';
 
 import { login, logout } from './src/auth';
 
+import {
+  requestNotificationPermission,
+  syncShiftNotification,
+  notificationModuleAvailable,
+} from './src/notifications';
+
+import {
+  getAuth,
+  onAuthStateChanged,
+} from '@react-native-firebase/auth';
+
+
 const { monthly, daily } = require('./src/localExtraction');
 
-const { dateKey, daysInMonth, classify, upcoming } = require('./src/engine');
+const {
+  dateKey,
+  daysInMonth,
+  classify,
+  upcoming,
+  validShiftTime,
+  resolveShift,
+  timing,
+} = require('./src/engine');
 
 const native = NativeModules.NurseKaalNative;
 
@@ -212,6 +247,124 @@ function shiftColor(code, customCodes) {
   }
 }
 
+
+
+
+function calendarVisual(raw, customCodes) {
+  const code = normalizeCode(raw);
+
+  const make = (kind, label, bg, Icon, fg = '#FFFFFF') => ({
+    kind,
+    label,
+    bg,
+    fg,
+    border: bg,
+    Icon,
+  });
+
+  if (!code || code === '—') {
+    return {
+      kind: 'missing',
+      label: 'Not imported',
+      bg: '#F2F5F7',
+      fg: '#64748B',
+      border: '#DDE5EA',
+      Icon: Minus,
+    };
+  }
+
+  const shift = classify(code, customCodes);
+
+  if (
+    code === '/' ||
+    code === 'OFF' ||
+    shift.kind === 'off'
+  ) {
+    return make(
+      'off',
+      'Day off',
+      '#216B46',
+      Coffee,
+    );
+  }
+
+  if ([
+    'DOT', 'NOT',
+    'D4OT', 'N4OT',
+    'D8OT', 'N8OT',
+  ].includes(code)) {
+    return make(
+      'overtime',
+      'Overtime · ' + code,
+      '#AC4B19',
+      Clock,
+    );
+  }
+
+  if ([
+    'ACLS', 'BLS', 'ASLS',
+    'MSC', 'PIP', 'GNO', 'AC',
+  ].includes(code)) {
+    return make(
+      'training',
+      'Training · ' + code,
+      '#295DA8',
+      GraduationCap,
+    );
+  }
+
+  if (shift.kind === 'day') {
+    return make(
+      'day',
+      code === 'D'
+        ? 'Day duty'
+        : 'Day duty · ' + code,
+      '#087E89',
+      Sun,
+    );
+  }
+
+  if (shift.kind === 'night') {
+    return make(
+      'night',
+      code === 'N'
+        ? 'Night duty'
+        : 'Night duty · ' + code,
+      '#57449B',
+      Moon,
+    );
+  }
+
+  if (shift.kind === 'leave') {
+    return make(
+      'leave',
+      code === 'AL'
+        ? 'Annual leave'
+        : 'Leave · ' + code,
+      '#946116',
+      Palmtree,
+    );
+  }
+
+  if (code === 'DA') {
+    return make(
+      'other',
+      'Special roster code · DA',
+      '#596779',
+      CircleDashed,
+    );
+  }
+
+  return make(
+    'other',
+    'Special roster code · ' + code,
+    '#536273',
+    CircleDashed,
+  );
+}
+
+
+
 function formatDate(value) {
   if (!validDate(value)) {
     return value || '';
@@ -334,13 +487,17 @@ export default function App() {
 
   const [clock, setClock] = useState(Date.now());
 
-  const [account, setAccount] = useState(null);
+ const [account, setAccount] = useState(null);
+
+const [authReady, setAuthReady] = useState(false);
+
+const [authBusy, setAuthBusy] = useState(false);
 
   const [busy, setBusy] = useState(false);
 
   const [saving, setSaving] = useState(false);
 
-  const [error, setError] = useState('');
+  const [appError, setAppError] = useState('');
 
   const scrollRef = useRef(null);
 
@@ -370,6 +527,11 @@ export default function App() {
 
   const [profileSaving, setProfileSaving] = useState(false);
 
+  const [shiftSettings, setShiftSettings] = useState(null);
+
+  const [shiftSettingsSaving, setShiftSettingsSaving] =
+    useState(false);
+
   // Import state
 
   const [queued, setQueued] = useState([]);
@@ -398,33 +560,120 @@ export default function App() {
   // INITIALIZATION
   // ------------------------------------------------
 
-  useEffect(() => {
-    load()
-      .then(result => {
-        setData({
-          ...initial,
-          ...result,
-          profile: {
-            ...initial.profile,
-            ...result?.profile,
-          },
-          shifts: result?.shifts || {},
-          imports: result?.imports || [],
+
+useEffect(() => {
+
+  const unsubscribe = onAuthStateChanged(
+    getAuth(),
+
+    user => {
+
+      setAccount(
+        user
+          ? {
+              uid: user.uid,
+              email: user.email,
+              name: user.displayName,
+              photo: user.photoURL,
+            }
+          : null,
+      );
+
+      setAuthReady(true);
+      setAuthBusy(false);
+    },
+  );
+
+  return unsubscribe;
+
+}, []);
+
+
+  
+useEffect(() => {
+  load()
+    .then(result => {
+      const restored = {
+        ...initial,
+        ...result,
+        profile: {
+          ...initial.profile,
+          ...result?.profile,
+        },
+        shifts: result?.shifts || {},
+        imports: result?.imports || [],
+      };
+
+      setData(restored);
+
+      const today = new Date();
+
+      const currentYear = today.getFullYear();
+      const currentMonth = today.getMonth() + 1;
+
+      const currentPrefix =
+        `${currentYear}-` +
+        String(currentMonth).padStart(2, '0') +
+        '-';
+
+      const savedDates = Object.keys(
+        restored.shifts,
+      ).sort();
+
+      const hasCurrentMonth = savedDates.some(
+        date => date.startsWith(currentPrefix),
+      );
+
+      const nextShift = upcoming(
+        restored.shifts,
+        restored.profile,
+        Date.now(),
+      );
+
+      if (hasCurrentMonth) {
+        setMonth({
+          y: currentYear,
+          m: currentMonth,
         });
-      })
-      .catch(e => {
-        setError(String(e));
-      })
-      .finally(() => {
-        setReady(true);
-      });
 
-    const timer = setInterval(() => {
-      setClock(Date.now());
-    }, 1000);
+      } else if (nextShift) {
 
-    return () => clearInterval(timer);
-  }, []);
+        const [year, monthNumber] =
+          nextShift.date.split('-').map(Number);
+
+        setMonth({
+          y: year,
+          m: monthNumber,
+        });
+
+      } else if (savedDates.length) {
+
+        const latestDate =
+          savedDates[savedDates.length - 1];
+
+        const [year, monthNumber] =
+          latestDate.split('-').map(Number);
+
+        setMonth({
+          y: year,
+          m: monthNumber,
+        });
+      }
+    })
+    .catch(e => {
+      setAppError(String(e));
+    })
+    .finally(() => {
+      setReady(true);
+    });
+
+  const timer = setInterval(() => {
+    setClock(Date.now());
+  }, 1000);
+
+  return () => clearInterval(timer);
+}, []);
+
 
   const profile = data.profile;
 
@@ -528,15 +777,95 @@ export default function App() {
     }
   }
 
-  function editProfile(key, value) {
-    commit({
+ async function editProfile(key, value) {
+  return await commit({
+    ...data,
+    profile: {
+      ...profile,
+      [key]: value,
+    },
+  });
+}
+
+
+
+async function saveShiftSettings() {
+
+  if (!shiftSettings || shiftSettingsSaving) {
+    return;
+  }
+
+  const dayStart = String(
+    shiftSettings.dayStart || '',
+  ).trim();
+
+  const nightStart = String(
+    shiftSettings.nightStart || '',
+  ).trim();
+
+  const leadText = String(
+    shiftSettings.lead ?? '',
+  ).trim();
+
+  const lead = Number(leadText);
+
+  if (
+    !validShiftTime(dayStart) ||
+    !validShiftTime(nightStart)
+  ) {
+    Alert.alert(
+      'Invalid shift time',
+      'Use 24-hour HH:MM format. ' +
+      'For example, 07:00 or 19:30.',
+    );
+
+    return;
+  }
+
+  if (
+    !leadText ||
+    !Number.isInteger(lead) ||
+    lead < 0 ||
+    lead > 1440
+  ) {
+    Alert.alert(
+      'Invalid preparation time',
+      'Enter a value between 0 and 1440 minutes.',
+    );
+
+    return;
+  }
+
+  setShiftSettingsSaving(true);
+
+  try {
+
+    const success = await commit({
       ...data,
+
       profile: {
         ...profile,
-        [key]: value,
+        dayStart,
+        nightStart,
+        lead,
       },
     });
+
+    if (success) {
+      setShiftSettings(null);
+
+      Alert.alert(
+        'Shift preferences saved',
+        'Your upcoming shift, countdown and ' +
+        'planned wake-up times have been updated.',
+      );
+    }
+
+  } finally {
+
+    setShiftSettingsSaving(false);
   }
+}
 
   // ------------------------------------------------
   // CALENDAR MANAGEMENT
@@ -1239,13 +1568,109 @@ async function processFiles(sourceFiles = queued) {
 
   const next = upcoming(data.shifts, profile, clock);
 
+
+const notificationStart = next?.start || 0;
+const notificationAlarm = next?.alarm || 0;
+const notificationCode = next?.code || '';
+const notificationArea = next?.area || '';
+
+const notificationTodayKey = (() => {
+
+  const currentNow = new Date(clock);
+
+  return [
+    currentNow.getFullYear(),
+    String(currentNow.getMonth() + 1).padStart(2, '0'),
+    String(currentNow.getDate()).padStart(2, '0'),
+  ].join('-');
+
+})();
+
+useEffect(() => {
+
+  if (!ready) {
+    return;
+  }
+
+  const refresh = () => {
+
+    const initialNow = new Date();
+
+    const todayKey = [
+      initialNow.getFullYear(),
+      String(initialNow.getMonth() + 1).padStart(2, '0'),
+      String(initialNow.getDate()).padStart(2, '0'),
+    ].join('-');
+
+    const upcomingShift = upcoming(
+      data.shifts,
+      profile,
+      Date.now(),
+    );
+
+    const todayShift =
+      data.shifts[todayKey] || null;
+
+    syncShiftNotification(
+      upcomingShift,
+      profile,
+      todayShift,
+    ).catch(error => {
+
+      if (__DEV__) {
+
+        console.warn(
+          '[NurseKaal] Notification error:',
+          error.message,
+        );
+      }
+    });
+  };
+
+  refresh();
+
+  const subscription =
+    AppState.addEventListener(
+      'change',
+      state => {
+
+        if (state === 'active') {
+          refresh();
+        }
+      },
+    );
+
+  return () => subscription.remove();
+
+}, [
+  ready,
+  data.shifts,
+  profile,
+  notificationStart,
+  notificationAlarm,
+  notificationCode,
+  notificationArea,
+  notificationTodayKey,
+]);
+
+
   const remaining = next ? Math.max(0, next.start - clock) : 0;
+const remainingDays =
+  Math.floor(remaining / 86400000);
 
-  const remainingHours = Math.floor(remaining / 3600000);
+const remainingHours =
+  Math.floor(remaining / 3600000) % 24;
 
-  const remainingMinutes = Math.floor(remaining / 60000) % 60;
+const remainingMinutes =
+  Math.floor(remaining / 60000) % 60;
 
-  const remainingSeconds = Math.floor(remaining / 1000) % 60;
+const remainingSeconds =
+  Math.floor(remaining / 1000) % 60;
+
+const countdownText =
+  remainingDays > 0
+    ? `${remainingDays}d ${remainingHours}h ${remainingMinutes}m`
+    : `${remainingHours}h ${remainingMinutes}m ${String(remainingSeconds).padStart(2, '0')}s`;
 
   const reviewRecords = pending?.records || [];
 
@@ -1430,8 +1855,8 @@ async function processFiles(sourceFiles = queued) {
           {next && (
             <>
               <Text style={S.countdown}>
-                {remainingHours}h {remainingMinutes}m {remainingSeconds}s
-              </Text>
+              {countdownText}
+            </Text>
 
               <Text style={S.heroText}>
                 {next.area || 'Duty area not assigned yet'}
@@ -1484,135 +1909,739 @@ async function processFiles(sourceFiles = queued) {
   // CALENDAR SCREEN
   // ------------------------------------------------
 
-  function renderCalendar() {
-    const total = daysInMonth(month.y, month.m);
+ 
+function renderCalendar() {
 
-    const leading = new Date(month.y, month.m - 1, 1).getDay();
+  const total = daysInMonth(month.y, month.m);
 
-    const monthRecords = Object.entries(data.shifts).filter(([date]) =>
-      date.startsWith(`${month.y}-${String(month.m).padStart(2, '0')}-`),
+  const leading =
+    new Date(month.y, month.m - 1, 1).getDay();
+
+  const today = new Date(clock);
+
+  const todayKey = dateKey(
+    today.getFullYear(),
+    today.getMonth() + 1,
+    today.getDate(),
+  );
+
+  const prefix =
+    `${month.y}-${String(month.m).padStart(2, '0')}-`;
+
+  const monthRecords =
+    Object.entries(data.shifts).filter(
+      ([date]) => date.startsWith(prefix),
     );
 
-    const countKind = kind =>
-      monthRecords.filter(
-        ([, shift]) => classify(shift.code, profile.codes).kind === kind,
-      ).length;
+  const countKind = kind =>
+    monthRecords.filter(
+      ([, shift]) =>
+        classify(
+          shift.code,
+          profile.codes,
+        ).kind === kind,
+    ).length;
 
-    return (
-      <>
-        <Text style={S.heading}>My calendar</Text>
+  const dayCount = countKind('day');
 
-        <View style={S.row}>
-          <Button secondary title="‹" onPress={() => moveMonth(-1)} />
+  const nightCount = countKind('night');
 
-          <Text style={S.title}>
-            {FULL_MONTHS[month.m - 1]} {month.y}
+  const offCount = countKind('off');
+
+  const otherCount =
+    monthRecords.length -
+    dayCount -
+    nightCount -
+    offCount;
+
+  const nextVisual = next
+    ? calendarVisual(next.code, profile.codes)
+    : null;
+
+  const selectedVisual = selected
+    ? calendarVisual(draft.code, profile.codes)
+    : null;
+
+  const selectedDefinition = selected
+    ? resolveShift(draft.code, profile)
+    : null;
+
+  const selectedTimes =
+    selected && selectedDefinition
+      ? timing(
+          selected,
+          selectedDefinition,
+          profile.lead ?? 90,
+          profile.offset ?? 180,
+        )
+      : null;
+
+  const legends = [
+    ['D', 'Day'],
+    ['N', 'Night'],
+    ['/', 'Off'],
+    ['ACLS', 'Training'],
+    ['AL', 'Leave'],
+    ['DOT', 'Overtime'],
+    ['R', 'Other'],
+  ];
+
+  return (
+    <>
+
+      <Text style={S.heading}>
+        My schedule
+      </Text>
+
+      <Text style={S.muted}>
+        Your month at a glance.
+      </Text>
+
+      {!!next && !!nextVisual && (
+
+        <View style={S.calendarHero}>
+
+          <Text style={S.heroLabel}>
+            UPCOMING DUTY
           </Text>
 
-          <Button secondary title="›" onPress={() => moveMonth(1)} />
+          <View style={S.calendarHeroRow}>
+
+            <View
+              style={[
+                S.calendarHeroIcon,
+                {
+                  backgroundColor: nextVisual.bg,
+                },
+              ]}
+            >
+
+              <nextVisual.Icon
+                size={28}
+                color={nextVisual.fg}
+                strokeWidth={2}
+              />
+
+            </View>
+
+            <View style={S.flexOne}>
+
+              <Text style={S.calendarHeroTitle}>
+                {nextVisual.label}
+              </Text>
+
+              <Text style={S.heroText}>
+                {formatDate(next.date)}
+              </Text>
+
+              <Text style={S.heroText}>
+                {formatTime(next.start)}
+              </Text>
+
+            </View>
+
+          </View>
+
+          <Text style={S.calendarHeroCountdown}>
+            {countdownText} remaining
+          </Text>
+
+          {!!next.area && (
+
+            <View style={S.calendarHeroRow}>
+
+              <MapPin
+                size={16}
+                color="#A5DFD4"
+              />
+
+              <Text style={S.heroText}>
+                {next.area}
+              </Text>
+
+            </View>
+
+          )}
+
         </View>
 
-        <Card>
-          <View style={S.grid}>
-            {WEEKDAYS.map(day => (
-              <Text key={day} style={S.weekday}>
-                {day}
+      )}
+
+      {/* Monthly statistics */}
+
+      <View style={S.calendarStatsGrid}>
+
+        {[
+          {
+            label: 'Day duties',
+            value: dayCount,
+            code: 'D',
+          },
+          {
+            label: 'Night duties',
+            value: nightCount,
+            code: 'N',
+          },
+          {
+            label: 'Days off',
+            value: offCount,
+            code: '/',
+          },
+          {
+            label: 'Other duties',
+            value: otherCount,
+            code: 'R',
+          },
+        ].map(item => {
+
+          const visual = calendarVisual(
+            item.code,
+            profile.codes,
+          );
+
+          const Icon = visual.Icon;
+
+          return (
+
+            <View
+              key={item.label}
+              style={S.calendarStatCard}
+            >
+
+              <View style={S.calendarStatHeader}>
+
+                <View
+                  style={[
+                    S.calendarStatIcon,
+                    {
+                      backgroundColor: visual.bg,
+                    },
+                  ]}
+                >
+
+                  <Icon
+                    size={19}
+                    color={visual.fg}
+                    strokeWidth={2}
+                  />
+
+                </View>
+
+                <Text style={S.calendarStatLabel}>
+                  {item.label}
+                </Text>
+
+              </View>
+
+              <Text
+                style={[
+                  S.calendarStatNumber,
+                  {
+                    color: visual.fg,
+                  },
+                ]}
+              >
+                {item.value}
               </Text>
-            ))}
 
-            {Array.from({ length: leading }, (_, index) => (
-              <View key={'empty-' + index} style={S.emptyCell} />
-            ))}
+            </View>
 
-            {Array.from({ length: total }, (_, index) => {
+          );
+        })}
+
+      </View>
+
+      {/* Main monthly calendar */}
+
+      <Card style={S.calendarCardPremium}>
+
+        <View style={S.calendarMonthHeader}>
+
+          <TouchableOpacity
+            accessibilityLabel="Previous month"
+            onPress={() => moveMonth(-1)}
+            style={S.calendarArrow}
+          >
+            <ChevronLeft
+              size={22}
+              color={C.primary}
+            />
+          </TouchableOpacity>
+
+          <View style={S.flexOne}>
+
+            <Text style={S.calendarMonthTitle}>
+              {FULL_MONTHS[month.m - 1]}
+            </Text>
+
+            <Text style={S.calendarYear}>
+              {month.y}
+            </Text>
+
+          </View>
+
+          <TouchableOpacity
+            accessibilityLabel="Next month"
+            onPress={() => moveMonth(1)}
+            style={S.calendarArrow}
+          >
+            <ChevronRight
+              size={22}
+              color={C.primary}
+            />
+          </TouchableOpacity>
+
+        </View>
+
+        {/* Schedule completeness */}
+
+        <View style={S.calendarCoverage}>
+
+          <CalendarCheck
+            size={17}
+            color={C.primary}
+          />
+
+          <Text style={S.calendarCoverageText}>
+            {monthRecords.length} of {total}
+            {' '}dates scheduled
+          </Text>
+
+        </View>
+
+        <View style={S.calendarGridPremium}>
+
+          {WEEKDAYS.map((day, index) => (
+
+           <Text
+          key={day}
+          style={[
+            S.calendarWeekday,
+            (index === 0 || index === 6) &&
+              S.calendarWeekend,
+          ]}
+        >
+          {day}
+        </Text>
+
+          ))}
+
+          {Array.from(
+            { length: leading },
+            (_, index) => (
+              <View
+                key={'blank-' + index}
+                style={S.calendarBlank}
+              />
+            ),
+          )}
+
+          {Array.from(
+            { length: total },
+            (_, index) => {
+
               const day = index + 1;
 
-              const key = dateKey(month.y, month.m, day);
+              const key = dateKey(
+                month.y,
+                month.m,
+                day,
+              );
 
               const shift = data.shifts[key];
 
+              const visual = calendarVisual(
+                shift?.code,
+                profile.codes,
+              );
+
+              const Icon = visual.Icon;
+
+              const isSelected =
+                selected === key;
+
+              const isToday =
+                todayKey === key;
+
+              const isNext =
+                next?.date === key;
+
               return (
-                <View key={key} style={S.cellContainer}>
+
+                <View
+                  key={key}
+                  style={S.calendarCellWrapper}
+                >
+
                   <TouchableOpacity
-                    onPress={() => editCalendarDate(key)}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      formatDate(key) +
+                      ', ' +
+                      visual.label
+                    }
+                    activeOpacity={0.75}
+                    onPress={() =>
+
+                      editCalendarDate(key)
+
+                    }
                     style={[
-                      S.cell,
+                      S.calendarCellPremium,
                       {
-                        backgroundColor: shift
-                          ? shiftColor(shift.code, profile.codes)
-                          : C.card,
-                        borderColor: selected === key ? C.primary : C.border,
+                        backgroundColor: visual.bg,
+                        borderColor: visual.border,
                       },
+                      isToday &&
+                        S.calendarTodayCell,
+                      isNext &&
+                        S.calendarNextCell,
+                      isSelected &&
+                        S.calendarSelectedCell,
                     ]}
                   >
-                    <Text style={S.day}>{day}</Text>
 
-                    <Text style={S.code} numberOfLines={1}>
-                      {shift ? displayCode(shift.code) : '—'}
-                    </Text>
+                    <View style={S.calendarCellTop}>
+
+                      <Text
+                        style={[
+                          S.calendarDayNumber,
+                          {color: visual.fg},
+                        ]}
+                      >
+                        {day}
+                      </Text>
+
+                      <Icon
+                        size={12}
+                        color={visual.fg}
+                        strokeWidth={2}
+                      />
+
+                    </View>
+
+                    <View style={S.calendarCodeContainer}>
+
+                        
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.8}
+                    style={[
+                      S.calendarShiftCode,
+
+                      String(
+                        shift
+                          ? displayCode(shift.code)
+                          : '—'
+                      ).length >= 4
+                        ? S.calendarCodeLong
+                        : S.calendarCodeShort,
+
+                      { color: visual.fg },
+                    ]}
+                  >
+                    {shift
+                      ? displayCode(shift.code)
+                      : '—'}
+                  </Text>
+
+                      </View>
+
+
+                    {isNext && (
+                      <View
+                        style={S.calendarNextDot}
+                      />
+                    )}
+
                   </TouchableOpacity>
+
                 </View>
+
               );
-            })}
+            },
+          )}
+
+        </View>
+
+        {/* Calendar legend */}
+
+        <View style={S.calendarLegend}>
+
+          {legends.map(([code, label]) => {
+
+            const visual = calendarVisual(
+              code,
+              profile.codes,
+            );
+
+            return (
+
+              <View
+                key={code}
+                style={S.calendarLegendItem}
+              >
+
+                <View
+                  style={[
+                    S.calendarLegendDot,
+                    {
+                      backgroundColor: visual.bg,
+                      borderColor: visual.fg,
+                    },
+                  ]}
+                />
+
+                <Text
+                  style={S.calendarLegendLabel}
+                >
+                  {label}
+                </Text>
+
+              </View>
+
+            );
+          })}
+
+        </View>
+
+        <Text style={S.calendarHint}>
+          A highlighted border marks your next
+          upcoming shift. Tap any date for details.
+        </Text>
+
+        <Text style={S.calendarHint}>
+          — means not imported, not a day off.
+        </Text>
+
+      </Card>
+
+      {/* Selected date details */}
+
+      {selected && selectedVisual && (
+
+        <Card>
+
+          <View style={S.calendarDetailHeader}>
+
+            <View
+              style={[
+                S.calendarDetailIcon,
+                {
+                  backgroundColor:
+                    selectedVisual.bg,
+                },
+              ]}
+            >
+
+              <selectedVisual.Icon
+                size={27}
+                color={selectedVisual.fg}
+                strokeWidth={2}
+              />
+
+            </View>
+
+            <View style={S.flexOne}>
+
+              <Text style={S.muted}>
+                {formatDate(selected)}
+              </Text>
+
+              <Text style={S.title}>
+                {selectedVisual.label}
+              </Text>
+
+            </View>
+
+          </View>
+
+          {!!selectedTimes && (
+
+            <View style={S.row}>
+
+              <View style={S.calendarDetailTime}>
+
+                <Clock
+                  size={19}
+                  color={C.primary}
+                />
+
+                <Text style={S.muted}>
+                  Shift starts
+                </Text>
+
+                <Text style={S.title}>
+                  {formatTime(
+                    selectedTimes.start,
+                  )}
+                </Text>
+
+              </View>
+
+              <View style={S.calendarDetailTime}>
+
+                <AlarmClock
+                  size={19}
+                  color={C.primary}
+                />
+
+                <Text style={S.muted}>
+                  Planned wake-up
+                </Text>
+
+                <Text style={S.title}>
+                  {formatTime(
+                    selectedTimes.alarm,
+                  )}
+                </Text>
+
+              </View>
+
+            </View>
+
+          )}
+
+          {selectedVisual.kind === 'off' && (
+
+            <View style={S.calendarRestCard}>
+
+              <Coffee
+                color="#38734D"
+                size={22}
+              />
+
+            <Text style={S.calendarRestText}>
+            Enjoy your day off.
+            No regular duty is scheduled.
+          </Text>
+
+            </View>
+
+          )}
+
+          {/* Clinical assignment */}
+
+          <View style={S.calendarHeroRow}>
+
+            <MapPin
+              size={19}
+              color={C.primary}
+            />
+
+            <Text style={S.label}>
+              Clinical assignment
+            </Text>
+
           </View>
 
           <Text style={S.muted}>
-            — means not imported. It is not an off day.
+            {draft.area ||
+              'No daily assignment saved.'}
           </Text>
-        </Card>
 
-        <View style={S.row}>
-          <Stat label="Day" value={countKind('day')} />
+          {/* Existing calendar editing */}
 
-          <Stat label="Night" value={countKind('night')} />
+          <View style={S.calendarHeroRow}>
 
-          <Stat label="Off" value={countKind('off')} />
-        </View>
-
-        {selected && (
-          <Card>
-            <Text style={S.title}>{formatDate(selected)}</Text>
-
-            <Field
-              label="Shift code"
-              value={draft.code}
-              onChangeText={code =>
-                setDraft(previous => ({
-                  ...previous,
-                  code: code.toUpperCase(),
-                }))
-              }
-              autoCapitalize="characters"
+            <Pencil
+              size={17}
+              color={C.primary}
             />
 
-            <View style={S.wrap}>
-              {QUICK_CODES.map(code => (
-                <Chip
+            <Text style={S.label}>
+              Edit this date
+            </Text>
+
+          </View>
+
+          <View style={S.wrap}>
+
+            {QUICK_CODES.map(code => {
+
+              const visual = calendarVisual(
+                code,
+                profile.codes,
+              );
+
+              const active =
+                normalizeCode(draft.code) === code;
+
+              return (
+
+                <TouchableOpacity
                   key={code}
-                  text={displayCode(code)}
-                  active={normalizeCode(draft.code) === code}
                   onPress={() =>
                     setDraft(previous => ({
                       ...previous,
                       code,
                     }))
                   }
-                />
-              ))}
-            </View>
+                  style={[
+                    S.calendarEditChip,
 
-            <Field
-              label="Duty area"
-              value={draft.area || ''}
-              onChangeText={area =>
-                setDraft(previous => ({
-                  ...previous,
-                  area,
-                }))
-              }
-            />
+                    active
+                      ? S.calendarChipActive
+                      : S.calendarChipInactive,
 
-            <Button title="Save shift" onPress={saveShift} />
+                    {
+                      backgroundColor: visual.bg,
+                      borderColor: active
+                        ? visual.fg
+                        : visual.border,
+                    },
+                  ]}
+                >
+
+                  <Text
+                    style={[
+                      S.calendarEditChipText,
+                      {
+                        color: visual.bg,
+                      },
+                    ]}
+                  >
+                    {displayCode(code)}
+                  </Text>
+
+                </TouchableOpacity>
+
+              );
+            })}
+
+          </View>
+
+          <Field
+            label="Custom shift code"
+            value={draft.code}
+            onChangeText={code =>
+              setDraft(previous => ({
+                ...previous,
+                code: code.toUpperCase(),
+              }))
+            }
+            autoCapitalize="characters"
+          />
+
+          <Field
+            label="Duty area"
+            value={draft.area || ''}
+            placeholder="e.g. Critical Care"
+            onChangeText={area =>
+              setDraft(previous => ({
+                ...previous,
+                area,
+              }))
+            }
+          />
+
+          <Button
+            title="Save shift"
+            onPress={saveShift}
+          />
+
+          {!!data.shifts[selected] && (
 
             <Button
               secondary
@@ -1621,16 +2650,22 @@ async function processFiles(sourceFiles = queued) {
               onPress={deleteShift}
             />
 
-            <Button
-              secondary
-              title="Cancel"
-              onPress={() => setSelected(null)}
-            />
-          </Card>
-        )}
-      </>
-    );
-  }
+          )}
+
+          <Button
+            secondary
+            title="Close details"
+            onPress={() => setSelected(null)}
+          />
+
+        </Card>
+
+      )}
+
+    </>
+  );
+}
+
 
   // ------------------------------------------------
   // MONTHLY IMPORT REVIEW
@@ -2187,59 +3222,444 @@ async function processFiles(sourceFiles = queued) {
           />
         </Card>
 
-        <Card>
-          <Text style={S.title}>Shift and wake-up settings</Text>
+       
+<Card>
 
-          <Field
-            label="Wake-up lead time (minutes)"
-            value={profile.lead ?? 90}
-            onChangeText={value => editProfile('lead', value)}
-            keyboardType="number-pad"
-          />
+  <Text style={S.title}>
+    Shift and wake-up settings
+  </Text>
 
-          <View style={S.row}>
-            <Stat label="Day starts" value="07:00" />
+  {shiftSettings ? (
 
-            <Stat label="Night starts" value="19:00" />
-          </View>
+    <>
 
-          <Text style={S.muted}>
-            Hospital time zone: UTC+3. Native ringing alarms are not yet
-            enabled.
-          </Text>
-        </Card>
+      <Text style={S.muted}>
+        Customize your hospital's shift starting
+        times using the 24-hour clock.
+      </Text>
 
-        <Card>
-          <Text style={S.title}>Google account</Text>
+      <Field
+        label="Day shift starts"
+        value={shiftSettings.dayStart}
+        onChangeText={dayStart =>
+          setShiftSettings(previous => ({
+            ...previous,
+            dayStart,
+          }))
+        }
+        placeholder="07:00"
+        maxLength={5}
+        editable={!shiftSettingsSaving}
+      />
 
-          <Text style={S.muted}>{account || 'Not signed in this session'}</Text>
+      <Field
+        label="Night shift starts"
+        value={shiftSettings.nightStart}
+        onChangeText={nightStart =>
+          setShiftSettings(previous => ({
+            ...previous,
+            nightStart,
+          }))
+        }
+        placeholder="19:00"
+        maxLength={5}
+        editable={!shiftSettingsSaving}
+      />
 
-          <Button
-            title="Sign in with Google"
-            onPress={async () => {
-              try {
-                const result = await login();
+      <Field
+        label="Wake-up lead time (minutes)"
+        value={shiftSettings.lead}
+        onChangeText={lead =>
+          setShiftSettings(previous => ({
+            ...previous,
+            lead,
+          }))
+        }
+        keyboardType="number-pad"
+        editable={!shiftSettingsSaving}
+      />
 
-                setAccount(result.user.email || result.user.uid);
-              } catch (e) {
-                Alert.alert('Sign-in failed', String(e));
-              }
-            }}
-          />
+      <Button
+        title={
+          shiftSettingsSaving
+            ? 'Saving...'
+            : 'Save shift preferences'
+        }
+        disabled={shiftSettingsSaving}
+        onPress={saveShiftSettings}
+      />
 
-          <Button
-            secondary
-            title="Sign out"
-            onPress={async () => {
-              try {
-                await logout();
-                setAccount(null);
-              } catch (e) {
-                Alert.alert('Sign-out failed', String(e));
-              }
-            }}
-          />
-        </Card>
+      <Button
+        secondary
+        title="Restore defaults"
+        disabled={shiftSettingsSaving}
+        onPress={() =>
+          setShiftSettings({
+            dayStart: '07:00',
+            nightStart: '19:00',
+            lead: '90',
+          })
+        }
+      />
+
+      <Button
+        secondary
+        title="Cancel"
+        disabled={shiftSettingsSaving}
+        onPress={() => setShiftSettings(null)}
+      />
+
+    </>
+
+  ) : (
+
+    <>
+
+      <View style={S.row}>
+
+        <Stat
+          label="Day starts"
+          value={profile.dayStart || '07:00'}
+        />
+
+        <Stat
+          label="Night starts"
+          value={profile.nightStart || '19:00'}
+        />
+
+      </View>
+
+      <Stat
+        label="Wake-up preparation"
+        value={`${profile.lead ?? 90} min`}
+      />
+
+      <Button
+        secondary
+        title="Edit shift preferences"
+        onPress={() =>
+          setShiftSettings({
+            dayStart:
+              profile.dayStart || '07:00',
+
+            nightStart:
+              profile.nightStart || '19:00',
+
+            lead:
+              String(profile.lead ?? 90),
+          })
+        }
+      />
+
+    </>
+
+  )}
+
+  <Text style={S.muted}>
+    Hospital time zone: UTC+3.
+    Notification countdowns update automatically.
+    Native ringing alarms are not yet enabled.
+  </Text>
+
+</Card>
+
+
+     
+
+
+<Card>
+
+  <Text style={S.title}>
+    Shift notifications
+  </Text>
+
+  <Text style={S.muted}>
+    See your next shift, live countdown and duty
+    assignment without opening NurseKaal.
+  </Text>
+
+  <Text style={S.label}>
+    {
+      profile.notificationsEnabled
+        ? 'Status: Enabled'
+        : 'Status: Disabled'
+    }
+  </Text>
+
+  <Button
+    title={
+      profile.notificationsEnabled
+        ? 'Disable shift notifications'
+        : 'Enable shift notifications'
+    }
+    secondary={profile.notificationsEnabled}
+    onPress={async () => {
+
+      try {
+
+        if (profile.notificationsEnabled) {
+
+         await editProfile(
+          'notificationsEnabled',
+          true,
+        );
+
+          return;
+        }
+
+        if (!notificationModuleAvailable()) {
+
+          Alert.alert(
+            'Notification module unavailable',
+            'Rebuild the Android application.',
+          );
+
+          return;
+        }
+
+        const allowed =
+          await requestNotificationPermission();
+
+        if (!allowed) {
+
+          Alert.alert(
+            'Permission required',
+            'Enable NurseKaal notifications ' +
+            'in Android settings.',
+          );
+
+          return;
+        }
+
+        editProfile(
+          'notificationsEnabled',
+          true,
+        );
+
+      } catch (error) {
+
+        Alert.alert(
+          'Notification error',
+          String(error),
+        );
+      }
+    }}
+  />
+
+  <Button
+    secondary
+    title={
+      profile.showDutyInNotifications
+        ? 'Hide duty assignment'
+        : 'Show duty assignment'
+    }
+    onPress={() =>
+
+      editProfile(
+        'showDutyInNotifications',
+        !profile.showDutyInNotifications,
+      )
+
+    }
+  />
+
+  <Text style={S.muted}>
+    Duty details are optional. Android lock-screen
+    privacy settings control which information
+    is visible when your phone is locked.
+  </Text>
+
+  <Button
+    secondary
+    title="Refresh next shift notification"
+    onPress={async () => {
+
+      try {
+
+        if (!notificationModuleAvailable()) {
+
+          Alert.alert(
+            'Module unavailable',
+            'Install the updated Android build.',
+          );
+
+          return;
+        }
+
+       const notificationNow = new Date();
+
+        const todayKey = [
+          notificationNow.getFullYear(),
+          String(notificationNow.getMonth() + 1).padStart(2, '0'),
+          String(notificationNow.getDate()).padStart(2, '0'),
+        ].join('-');
+
+        const shift = upcoming(
+          data.shifts,
+          profile,
+          Date.now(),
+        );
+
+        
+        const success =
+          await syncShiftNotification(
+            shift,
+            profile,
+            data.shifts[todayKey],
+          );
+
+        Alert.alert(
+          success
+            ? 'Notification updated'
+            : 'No notification displayed',
+
+          success
+            ? 'Check your notification panel.'
+            : 'Check notification permissions, ' +
+              'settings and your upcoming schedule.',
+        );
+
+      } catch (error) {
+
+        Alert.alert(
+          'Notification error',
+          String(error),
+        );
+      }
+    }}
+  />
+
+</Card>
+
+
+          
+<Card>
+
+  <Text style={S.title}>
+    Google account
+  </Text>
+
+  {!authReady ? (
+
+    <View style={S.row}>
+
+      <ActivityIndicator
+        size="small"
+        color={C.primary}
+      />
+
+      <Text style={S.muted}>
+        Checking your account...
+      </Text>
+
+    </View>
+
+  ) : account ? (
+
+    <>
+
+      <Text style={{
+        ...S.label,
+        color: C.success,
+      }}>
+        Signed in
+      </Text>
+
+      {!!account.name && (
+
+        <Text style={S.title}>
+          {account.name}
+        </Text>
+
+      )}
+
+      <Text style={S.muted}>
+        {account.email || account.uid}
+      </Text>
+
+      <Button
+        secondary
+        danger
+        disabled={authBusy}
+        title={
+          authBusy
+            ? 'Signing out...'
+            : 'Sign out'
+        }
+        onPress={async () => {
+
+          setAuthBusy(true);
+
+          try {
+
+            await logout();
+
+          } catch (error) {
+
+            Alert.alert(
+              'Sign-out failed',
+              error.message || String(error),
+            );
+
+          } finally {
+
+            setAuthBusy(false);
+          }
+        }}
+      />
+
+    </>
+
+  ) : (
+
+    <>
+
+      <Text style={S.muted}>
+        You are not signed in.
+        You can continue using your local
+        nursing schedule without an account.
+      </Text>
+
+      <Button
+        disabled={authBusy}
+        title={
+          authBusy
+            ? 'Signing in...'
+            : 'Sign in with Google'
+        }
+        onPress={async () => {
+
+          setAuthBusy(true);
+
+          try {
+
+            await login();
+
+          } catch (error) {
+
+            Alert.alert(
+              'Sign-in failed',
+              error.message || String(error),
+            );
+
+          } finally {
+
+            setAuthBusy(false);
+          }
+        }}
+      />
+
+    </>
+
+  )}
+
+  <Text style={S.muted}>
+    Your roster and clinical assignments
+    remain stored locally on this device.
+  </Text>
+
+</Card>
+
 
         <Card>
           <Text style={S.title}>Privacy</Text>
@@ -2333,9 +3753,9 @@ async function processFiles(sourceFiles = queued) {
         contentContainerStyle={S.content}
         keyboardShouldPersistTaps="handled"
       >
-        {!!error && (
+        {!!appError && (
           <View style={S.warningCard}>
-            <Text style={S.warningText}>{error}</Text>
+            <Text style={S.warningText}>{appError}</Text>
           </View>
         )}
 
@@ -3007,4 +4427,262 @@ const S = StyleSheet.create({
     color: C.primaryDark,
     fontWeight: '800',
   },
+
+
+
+// ==========================================
+// NURSEKAAL PREMIUM CALENDAR
+// ==========================================
+
+calendarHero: {
+  backgroundColor: '#103E45',
+  borderRadius: 23,
+  padding: 19,
+  gap: 13,
+  borderWidth: 1,
+  borderColor: '#285B60',
+  elevation: 3,
+},
+
+calendarHeroRow: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: 11,
+},
+
+calendarHeroIcon: {
+  width: 57,
+  height: 57,
+  borderRadius: 18,
+  alignItems: 'center',
+  justifyContent: 'center',
+},
+
+calendarHeroTitle: {
+  fontSize: 23,
+  fontWeight: '800',
+  color: '#FFFFFF',
+  letterSpacing: -0.6,
+},
+
+calendarHeroCountdown: {
+  fontSize: 15,
+  fontWeight: '700',
+  color: '#A5DFD4',
+  fontVariant: ['tabular-nums'],
+  lineHeight: 23,
+},
+
+// Monthly statistics
+
+calendarStatsGrid: {
+  flexDirection: 'row',
+  flexWrap: 'wrap',
+  justifyContent: 'space-between',
+  rowGap: 10,
+},
+
+calendarStatCard: {
+  width: '48.5%',
+  backgroundColor: '#FFFFFF',
+  borderRadius: 19,
+  borderWidth: 1,
+  borderColor: '#E1E8ED',
+  padding: 14,
+  gap: 12,
+},
+
+calendarStatHeader: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: 8,
+},
+
+calendarStatIcon: {
+  width: 35,
+  height: 35,
+  borderRadius: 11,
+  alignItems: 'center',
+  justifyContent: 'center',
+},
+
+calendarStatLabel: {
+  flex: 1,
+  fontSize: 11,
+  fontWeight: '600',
+  color: '#647985',
+},
+
+calendarStatNumber: {
+  fontSize: 29,
+  fontWeight: '800',
+  letterSpacing: -0.8,
+  fontVariant: ['tabular-nums'],
+},
+
+// Main calendar
+
+calendarCardPremium: {
+  padding: 8,
+  gap: 14,
+},
+
+calendarGridPremium: {
+  flexDirection: 'row',
+  flexWrap: 'wrap',
+  marginHorizontal: -2,
+},
+
+calendarWeekday: {
+  width: '14.285%',
+  textAlign: 'center',
+  fontSize: 11,
+  fontWeight: '700',
+  color: '#526674',
+  paddingBottom: 12,
+  paddingTop: 4,
+},
+
+calendarCellWrapper: {
+  width: '14.285%',
+  padding: 2,
+},
+
+calendarBlank: {
+  width: '14.285%',
+  height: 66,
+},
+
+calendarCellPremium: {
+  width: '100%',
+  height: 62,
+  borderRadius: 8,
+  borderWidth: 1,
+  paddingTop: 5,
+  paddingHorizontal: 3,
+  paddingBottom: 4,
+  justifyContent: 'space-between',
+},
+
+calendarCellTop: {
+  width: '100%',
+  flexDirection: 'row',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+},
+
+calendarDayNumber: {
+  fontSize: 12,
+  fontWeight: '700',
+  fontVariant: ['tabular-nums'],
+  includeFontPadding: false,
+},
+
+calendarCodeContainer: {
+  flex: 1,
+  width: '100%',
+  alignItems: 'center',
+  justifyContent: 'center',
+},
+
+calendarShiftCode: {
+  width: '100%',
+  fontSize: 19,
+  fontWeight: '900',
+  textAlign: 'center',
+  letterSpacing: -0.5,
+  includeFontPadding: false,
+},
+
+calendarTodayCell: {
+  borderColor: '#FFFFFF',
+  borderWidth: 2,
+},
+
+calendarNextCell: {
+  borderColor: '#102F36',
+  borderWidth: 2,
+},
+
+calendarSelectedCell: {
+  borderColor: '#102F36',
+  borderWidth: 2,
+  elevation: 3,
+},
+
+calendarNextDot: {
+  position: 'absolute',
+  right: 3,
+  bottom: 3,
+  width: 5,
+  height: 5,
+  borderRadius: 3,
+  backgroundColor: '#FFFFFF',
+},
+
+calendarLegend: {
+  flexDirection: 'row',
+  flexWrap: 'wrap',
+  columnGap: 12,
+  rowGap: 10,
+  paddingTop: 14,
+  borderTopWidth: 1,
+  borderTopColor: '#DDE5EA',
+},
+
+calendarLegendItem: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: 5,
+},
+
+calendarLegendDot: {
+  width: 12,
+  height: 12,
+  borderRadius: 4,
+  borderWidth: 0,
+},
+
+calendarLegendLabel: {
+  color: '#526674',
+  fontSize: 12,
+  fontWeight: '600',
+},
+
+calendarWeekend: {
+  color: '#84949C',
+},
+
+// ==========================================
+// REUSABLE STYLES
+// ==========================================
+
+flexOne: {
+  flex: 1,
+},
+
+
+
+calendarCodeLong: {
+  fontSize: 14,
+},
+
+calendarCodeShort: {
+  fontSize: 19,
+},
+
+calendarRestText: {
+  flex: 1,
+  color: '#38734D',
+  lineHeight: 21,
+},
+
+calendarChipActive: {
+  borderWidth: 2,
+},
+
+calendarChipInactive: {
+  borderWidth: 1,
+},
+
 });
