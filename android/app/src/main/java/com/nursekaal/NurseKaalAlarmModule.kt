@@ -211,66 +211,55 @@ class NurseKaalAlarmReceiver : BroadcastReceiver() {
 // ==========================================
 
 class NurseKaalAlarmService : Service() {
+companion object {
 
-    companion object {
+    const val CHANNEL_ID =
+        "nursekaal_wakeup_alarm"
 
-        private const val ACTION_SNOOZE =
-    "com.nursekaal.alarm.SNOOZE"
+    private const val NOTIFICATION_ID = 25002
 
-    private const val SNOOZE_MINUTES = 1L
+    private const val ACTION_DISMISS =
+        "com.nursekaal.alarm.DISMISS"
+
+    private const val ACTION_SNOOZE =
+        "com.nursekaal.alarm.SNOOZE"
 
     private const val SNOOZE_REQUEST_CODE = 25005
 
-        const val CHANNEL_ID =
-            "nursekaal_wakeup_alarm"
+    fun createChannel(context: Context) {
 
-        private const val NOTIFICATION_ID =
-            25002
+        if (Build.VERSION.SDK_INT >= 26) {
 
-        private const val ACTION_DISMISS =
-            "com.nursekaal.alarm.DISMISS"
+            val manager =
+                context.getSystemService(
+                    Context.NOTIFICATION_SERVICE
+                ) as NotificationManager
 
-        // Two-minute safety timeout for testing.
-        private const val MAX_RING_TIME =
-            120000L
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Wake-up alarms",
+                NotificationManager.IMPORTANCE_HIGH
+            )
 
-        fun createChannel(context: Context) {
+            channel.description =
+                "Active NurseKaal wake-up alarms"
 
-            if (Build.VERSION.SDK_INT >= 26) {
+            channel.setSound(null, null)
+            channel.enableVibration(false)
+            channel.setShowBadge(false)
 
-                val manager =
-                    context.getSystemService(
-                        Context.NOTIFICATION_SERVICE
-                    ) as NotificationManager
+            channel.lockscreenVisibility =
+                Notification.VISIBILITY_PUBLIC
 
-                val channel = NotificationChannel(
-                    CHANNEL_ID,
-                    "Wake-up alarms",
-                    NotificationManager.IMPORTANCE_HIGH
-                )
-
-                channel.description =
-                    "Active NurseKaal wake-up alarms"
-
-                // The service plays the alarm audio.
-                // Prevent duplicate notification sounds.
-                channel.setSound(null, null)
-
-                channel.enableVibration(false)
-
-                channel.setShowBadge(false)
-
-                channel.lockscreenVisibility =
-                    Notification.VISIBILITY_PUBLIC
-
-                manager.createNotificationChannel(
-                    channel
-                )
-            }
+            manager.createNotificationChannel(channel)
         }
     }
+}
 
     private var player: MediaPlayer? = null
+
+    private var activeSettings =
+    NurseKaalAlarmSettings()
 
     private var vibrator: Vibrator? = null
 
@@ -308,7 +297,7 @@ if (intent?.action == ACTION_SNOOZE) {
 
         val snoozeAt =
             System.currentTimeMillis() +
-                SNOOZE_MINUTES * 60000L
+                activeSettings.snoozeMinutes * 60000L
 
         NurseKaalAlarmScheduler.scheduleTest(
             this,
@@ -317,7 +306,7 @@ if (intent?.action == ACTION_SNOOZE) {
 
         Log.i(
             "NurseKaalAlarm",
-            "Alarm snoozed for $SNOOZE_MINUTES minute(s)"
+            "Alarm snoozed for $activeSettings.snoozeMinutes minute(s)"
         )
 
         stopRinging()
@@ -362,25 +351,34 @@ if (intent?.action == ACTION_SNOOZE) {
             return START_NOT_STICKY
         }
 
-        createChannel(this)
+        activeSettings =
+        NurseKaalAlarmPreferences.load(this)
 
-        startForeground(
-            NOTIFICATION_ID,
-            buildNotification()
-        )
+    NurseKaalAlarmPreview.stop()
 
-        stopRinging()
+    createChannel(this)
 
-        acquireWakeLock()
+    startForeground(
+        NOTIFICATION_ID,
+        buildNotification()
+    )
 
-        startSound()
+    stopRinging()
 
+    NurseKaalAlarmAudio.ringing = true
+
+    acquireWakeLock()
+
+    startSound()
+
+    if (activeSettings.vibration) {
         startVibration()
+    }
 
-        handler.postDelayed(
-            timeout,
-            MAX_RING_TIME
-        )
+    handler.postDelayed(
+        timeout,
+        activeSettings.ringMinutes * 60000L
+    )
 
         Log.i(
             "NurseKaalAlarm",
@@ -491,7 +489,7 @@ if (intent?.action == ACTION_SNOOZE) {
             
             .addAction(
                 android.R.drawable.ic_lock_idle_alarm,
-                "Snooze ${SNOOZE_MINUTES}m",
+                "Snooze ${activeSettings.snoozeMinutes}m",
                 snoozePendingIntent
             )
             .addAction(
@@ -514,85 +512,106 @@ if (intent?.action == ACTION_SNOOZE) {
     // ALARM SOUND
     // ======================================
 
-    private fun startSound() {
+    
+private fun startSound() {
 
-        val attributes =
-            AudioAttributes.Builder()
-                .setUsage(
-                    AudioAttributes.USAGE_ALARM
-                )
-                .setContentType(
-                    AudioAttributes.CONTENT_TYPE_MUSIC
-                )
-                .build()
+    val targetVolume =
+        activeSettings.volume / 100f
 
-        val alarmUri =
-            RingtoneManager.getDefaultUri(
-                RingtoneManager.TYPE_ALARM
-            )
-
-        val fallbackUri =
-            RingtoneManager.getDefaultUri(
-                RingtoneManager.TYPE_RINGTONE
-            )
-
-        val candidates = listOfNotNull(
-            alarmUri,
-            fallbackUri
-        ).distinct()
-
-        for (uri in candidates) {
-
-            val mediaPlayer = MediaPlayer()
-
-            try {
-
-                mediaPlayer.setAudioAttributes(
-                    attributes
-                )
-
-                mediaPlayer.setDataSource(
-                    this,
-                    uri
-                )
-
-                mediaPlayer.isLooping = true
-
-                mediaPlayer.setVolume(
-                    1.0f,
-                    1.0f
-                )
-
-                mediaPlayer.prepare()
-
-                mediaPlayer.start()
-
-                player = mediaPlayer
-
-                Log.i(
-                    "NurseKaalAlarm",
-                    "Alarm audio started"
-                )
-
-                return
-
-            } catch (e: Exception) {
-
-                mediaPlayer.release()
-
-                Log.e(
-                    "NurseKaalAlarm",
-                    "Could not play alarm sound",
-                    e
-                )
-            }
+    val initialVolume =
+        if (activeSettings.gradual) {
+            targetVolume * 0.15f
+        } else {
+            targetVolume
         }
+
+    try {
+
+        val currentPlayer =
+            NurseKaalAlarmAudio.createPlayer(
+
+                context = this,
+
+                settings = activeSettings,
+
+                initialVolume = initialVolume,
+
+                allowFallback = true
+            )
+
+        player = currentPlayer
+
+        if (activeSettings.gradual) {
+
+            val startedAt =
+                android.os.SystemClock.elapsedRealtime()
+
+            val ramp = object : Runnable {
+
+                override fun run() {
+
+                    if (player !== currentPlayer) {
+                        return
+                    }
+
+                    try {
+
+                        val elapsed =
+                            android.os.SystemClock
+                                .elapsedRealtime() -
+                                startedAt
+
+                        val progress =
+                            (elapsed / 30000f)
+                                .coerceIn(0f, 1f)
+
+                        val gain =
+                            initialVolume +
+                                (
+                                    targetVolume -
+                                        initialVolume
+                                ) * progress
+
+                        currentPlayer.setVolume(
+                            gain,
+                            gain
+                        )
+
+                        if (progress < 1f) {
+
+                            handler.postDelayed(
+                                this,
+                                500L
+                            )
+                        }
+
+                    } catch (e: Exception) {
+
+                        Log.w(
+                            "NurseKaalAlarm",
+                            "Volume ramp stopped",
+                            e
+                        )
+                    }
+                }
+            }
+
+            handler.postDelayed(
+                ramp,
+                500L
+            )
+        }
+
+    } catch (e: Exception) {
 
         Log.e(
             "NurseKaalAlarm",
-            "No playable alarm sound available"
+            "Alarm audio could not start",
+            e
         )
     }
+}
+
 
     // ======================================
     // REPEATING VIBRATION
@@ -691,8 +710,9 @@ if (intent?.action == ACTION_SNOOZE) {
 
             wakeLock?.setReferenceCounted(false)
 
-            wakeLock?.acquire(
-                MAX_RING_TIME + 10000L
+           wakeLock?.acquire(
+                activeSettings.ringMinutes * 60000L +
+                    10000L
             )
 
         } catch (e: Exception) {
@@ -711,7 +731,7 @@ if (intent?.action == ACTION_SNOOZE) {
 
     private fun stopRinging() {
 
-        handler.removeCallbacks(timeout)
+       handler.removeCallbacksAndMessages(null)
 
         try {
             player?.stop()
@@ -739,6 +759,8 @@ if (intent?.action == ACTION_SNOOZE) {
     override fun onDestroy() {
 
         stopRinging()
+
+        NurseKaalAlarmAudio.ringing = false
 
         stopForeground(
             STOP_FOREGROUND_REMOVE

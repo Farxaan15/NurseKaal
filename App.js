@@ -62,6 +62,8 @@ import {
   cancelTestAlarm,
 } from './src/alarms';
 
+import AlarmPreferences from './src/AlarmPreferences';
+
 
 const { monthly, daily } = require('./src/localExtraction');
 
@@ -3199,6 +3201,8 @@ function renderCalendar() {
   // SETTINGS
   // ------------------------------------------------
 
+  <AlarmPreferences />
+
   function renderSettings() {
     return (
       <>
@@ -3387,9 +3391,9 @@ function renderCalendar() {
 
     <View style={S.flexOne}>
 
-      <Text style={S.title}>
-        Wake-up alarms
-      </Text>
+     <Text style={S.title}>
+      Test your alarm
+    </Text>
 
       <Text style={S.muted}>
         Native Android alarm system
@@ -3408,17 +3412,7 @@ function renderCalendar() {
 
   </View>
 
-  <View style={S.wakeAlarmFeatureRow}>
-
-    <Text style={S.muted}>
-      Alarm sound
-    </Text>
-
-    <Text style={S.wakeAlarmValue}>
-      System default
-    </Text>
-
-  </View>
+  <View style={S.wakeAlarmFeatureRow} />
 
   <View style={S.wakeAlarmFeatureRow}>
 
@@ -3432,17 +3426,7 @@ function renderCalendar() {
 
   </View>
 
-  <View style={S.wakeAlarmFeatureRow}>
-
-    <Text style={S.muted}>
-      Ringing timeout
-    </Text>
-
-    <Text style={S.wakeAlarmValue}>
-      2 minutes
-    </Text>
-
-  </View>
+  <View style={S.wakeAlarmFeatureRow} />
 
   <Button
     title="Test alarm in 30 seconds"
