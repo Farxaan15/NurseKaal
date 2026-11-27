@@ -168,7 +168,7 @@ export function RosterAlarmCard({enabled, state, onToggle}) {
         {error ? <Text style={S.warning}>{error} Check permissions and synchronize again. Existing alarms may still be active.</Text> : null}
       </View>
       <Text style={S.body}>Uses your saved preparation time, ringtone, volume and snooze preferences. OFF days and unconfirmed shifts are skipped.</Text>
-      <Text style={S.body}>After restarting or force-stopping the phone app, reopen NurseKaal and verify the schedule. Automatic reboot recovery is not installed yet.</Text>
+      <Text style={S.body}>After restarting your phone, unlock it once to restore future roster alarms. If you force-stop NurseKaal, reopen it and refresh the schedule. Alarms that became due during a restart are not replayed.</Text>
       <TouchableOpacity accessibilityRole="button" disabled={syncing || busy} style={S.button} onPress={refresh}>
         <Text style={S.buttonText}>Refresh alarm schedule</Text>
       </TouchableOpacity>

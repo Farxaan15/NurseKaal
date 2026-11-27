@@ -177,6 +177,49 @@ object NurseKaalRosterAlarms {
         return status(next, System.currentTimeMillis(), true)
     }
 
+    /** Restore future alarms directly from the native ledger after boot or permission recovery.
+     * Never recreate consumed/skipped entries, recalculate shift times, or ring overdue entries.
+     * The same PendingIntent identity makes repeated recovery idempotent.
+     */
+    @Synchronized fun restoreFutureAlarms(context: Context) {
+        if (!prefs(context).getBoolean(ENABLED_KEY, false)) {
+            Log.i(TAG, "Roster recovery skipped: automatic alarms disabled")
+            return
+        }
+        if (!NurseKaalAlarmScheduler.canSchedule(context)) {
+            Log.w(TAG, "Roster recovery blocked: exact alarm access missing")
+            return
+        }
+        val now = System.currentTimeMillis()
+        val records = load(context)
+        val eligible = records.values.filter {
+            it.state in setOf("pending", "snoozed") && it.triggerAt > now
+        }.sortedBy { it.triggerAt }
+        val overdue = records.values.count {
+            it.state in setOf("pending", "snoozed", "skipped") &&
+                it.triggerAt <= now && it.startAt > now
+        }
+        var restored = 0
+        var failed = 0
+        var elapsed = 0
+        for (item in eligible) {
+            // A very near alarm may have become due during the recovery loop.
+            if (item.triggerAt <= System.currentTimeMillis()) {
+                elapsed++
+                continue
+            }
+            try {
+                schedule(context, item)
+                restored++
+            } catch (e: Exception) {
+                failed++
+                Log.e(TAG, "Could not restore roster alarm: ${item.date}", e)
+            }
+        }
+        // Do not mutate the ledger: foreground sync and snooze use the same records.
+        Log.i(TAG, "Roster recovery complete: restored=$restored failed=$failed overdue=$overdue elapsed=$elapsed")
+    }
+
     private fun status(records: Map<String, Record>, now: Long, enabled: Boolean): String {
         val pending = if (enabled) records.values.filter { it.state in setOf("pending", "snoozed") && it.triggerAt > now }.sortedBy { it.triggerAt } else emptyList()
         val missed = if (enabled) records.values.count { (it.state == "skipped" && it.startAt > now) || (it.state in setOf("pending", "snoozed") && it.triggerAt <= now && it.startAt > now) } else 0
