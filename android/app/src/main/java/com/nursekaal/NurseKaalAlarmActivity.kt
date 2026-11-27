@@ -436,9 +436,10 @@ class NurseKaalAlarmActivity : Activity() {
             )
         }
 
-        infoCard.addView(
+       infoCard.addView(
             text(
-                "Wake-up alarm",
+                NurseKaalRosterAlarms.displayTitle
+                    ?: "Wake-up alarm",
                 23f,
                 whiteColor,
                 true
@@ -447,9 +448,12 @@ class NurseKaalAlarmActivity : Activity() {
 
         addSpace(infoCard, 10)
 
-        infoCard.addView(
+       infoCard.addView(
             text(
-                settings.toneName,
+                listOfNotNull(
+                    NurseKaalRosterAlarms.displaySubtitle,
+                    settings.toneName
+                ).joinToString("\n"),
                 15f,
                 mutedColor
             )
@@ -691,4 +695,24 @@ class NurseKaalAlarmActivity : Activity() {
 
         super.onDestroy()
     }
+
+
+
+    override fun onNewIntent(intent: Intent) {
+
+    super.onNewIntent(intent)
+
+    setIntent(intent)
+
+    if (NurseKaalAlarmAudio.ringing) {
+
+        createInterface()
+
+    } else {
+
+        finish()
+    }
+}
+
+
 }

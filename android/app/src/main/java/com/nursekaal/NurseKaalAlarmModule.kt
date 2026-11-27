@@ -135,12 +135,12 @@ object NurseKaalAlarmScheduler {
 
         pendingIntent.cancel()
 
-        context.stopService(
-            Intent(
-                context,
-                NurseKaalAlarmService::class.java
-            )
-        )
+        // Cancelling a test must never stop a real roster alarm.
+        Handler(Looper.getMainLooper()).post {
+            if (!NurseKaalAlarmService.isRosterRinging) {
+                context.stopService(Intent(context, NurseKaalAlarmService::class.java))
+            }
+        }
 
         Log.i(
             "NurseKaalAlarm",
@@ -172,12 +172,29 @@ class NurseKaalAlarmReceiver : BroadcastReceiver() {
             "Alarm receiver triggered"
         )
 
+        val rosterDate = intent.getStringExtra(NurseKaalRosterAlarms.EXTRA_DATE)
+        val rosterTrigger = intent.getLongExtra(NurseKaalRosterAlarms.EXTRA_TRIGGER, 0L)
+        if (rosterDate != null) {
+            try {
+                if (NurseKaalRosterAlarms.peek(context, rosterDate, rosterTrigger) == null) {
+                    Log.i("NurseKaalAlarm", "Ignoring obsolete roster alarm: $rosterDate")
+                    return
+                }
+            } catch (e: Exception) {
+                Log.e("NurseKaalAlarm", "Could not validate roster alarm", e)
+                return
+            }
+        }
+
         val serviceIntent = Intent(
             context,
             NurseKaalAlarmService::class.java
         ).apply {
-            action =
-                NurseKaalAlarmScheduler.ACTION_RING
+            action = NurseKaalAlarmScheduler.ACTION_RING
+            if (rosterDate != null) {
+                putExtra(NurseKaalRosterAlarms.EXTRA_DATE, rosterDate)
+                putExtra(NurseKaalRosterAlarms.EXTRA_TRIGGER, rosterTrigger)
+            }
         }
 
         try {
@@ -218,6 +235,9 @@ companion object {
         "nursekaal_wakeup_alarm"
 
     private const val NOTIFICATION_ID = 25002
+
+    @Volatile var isRosterRinging = false
+        private set
 
    const val ACTION_DISMISS =
     "com.nursekaal.alarm.DISMISS"
@@ -260,6 +280,7 @@ const val ACTION_SNOOZE =
     private var player: MediaPlayer? = null
 
     private var activeSettings = NurseKaalAlarmSettings()
+    private var activeRoster: NurseKaalRosterAlarms.Record? = null
 
     private var screenReceiverRegistered = false
 
@@ -398,10 +419,14 @@ private fun snoozeActiveAlarm() {
                 activeSettings.snoozeMinutes *
                     60000L
 
-        NurseKaalAlarmScheduler.scheduleTest(
-            this,
-            snoozeAt
-        )
+        val roster = activeRoster
+        if (roster != null) {
+            check(NurseKaalRosterAlarms.snooze(this, roster, snoozeAt)) {
+                "Roster alarm was changed or automatic alarms were disabled. Dismiss instead."
+            }
+        } else {
+            NurseKaalAlarmScheduler.scheduleTest(this, snoozeAt)
+        }
 
         Log.i(
             "NurseKaalAlarm",
@@ -453,7 +478,38 @@ private fun snoozeActiveAlarm() {
             return START_NOT_STICKY
         }
 
+        val rosterDate = intent?.getStringExtra(NurseKaalRosterAlarms.EXTRA_DATE)
+        val rosterTrigger = intent?.getLongExtra(NurseKaalRosterAlarms.EXTRA_TRIGGER, 0L) ?: 0L
+        val incomingRoster: NurseKaalRosterAlarms.Record?
+        if (rosterDate != null) {
+            try {
+                if (isRosterRinging) {
+                    // Never cut off a currently ringing real shift alarm.
+                    NurseKaalRosterAlarms.defer(this, rosterDate, rosterTrigger)
+                    return START_NOT_STICKY
+                }
+                incomingRoster = NurseKaalRosterAlarms.claim(this, rosterDate, rosterTrigger)
+                if (incomingRoster == null) {
+                    finishIgnoredDelivery()
+                    return START_NOT_STICKY
+                }
+            } catch (e: Exception) {
+                Log.e("NurseKaalAlarm", "Roster delivery failed", e)
+                finishIgnoredDelivery()
+                return START_NOT_STICKY
+            }
+        } else {
+            if (isRosterRinging) {
+                Log.i("NurseKaalAlarm", "Test alarm skipped because a roster alarm is ringing")
+                return START_NOT_STICKY
+            }
+            incomingRoster = null
+        }
+
         stopRinging()
+        activeRoster = incomingRoster
+        isRosterRinging = incomingRoster != null
+        NurseKaalRosterAlarms.show(incomingRoster)
         activeSettings = NurseKaalAlarmPreferences.load(this)
         NurseKaalAlarmPreview.stop()
         createChannel(this)
@@ -482,7 +538,27 @@ private fun snoozeActiveAlarm() {
     // ACTIVE ALARM NOTIFICATION
     // ======================================
 
-        private fun buildNotification(): Notification {
+    @Suppress("DEPRECATION")
+    private fun finishIgnoredDelivery() {
+        if (NurseKaalAlarmAudio.ringing) return
+        // A delivery can become obsolete between receiver and service. Fulfil the
+        // foreground-service start contract without presenting a ringing screen.
+        createChannel(this)
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            Notification.Builder(this)
+        }
+        val notification = builder.setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle("NurseKaal")
+            .setContentText("Updating alarms")
+            .setOnlyAlertOnce(true)
+            .build()
+        startForeground(NOTIFICATION_ID, notification)
+        stopSelf()
+    }
+
+    private fun buildNotification(): Notification {
 
             val snoozeIntent = Intent(
         this,
@@ -560,10 +636,11 @@ private fun snoozeActiveAlarm() {
                 android.R.drawable.ic_lock_idle_alarm
             )
             .setContentTitle(
-                "NurseKaal · Test alarm"
+                NurseKaalRosterAlarms.displayTitle?.let { "NurseKaal · $it" }
+                    ?: "NurseKaal · Test alarm"
             )
             .setContentText(
-                "Your wake-up alarm is ringing"
+                NurseKaalRosterAlarms.displaySubtitle ?: "Your wake-up alarm is ringing"
             )
             .setCategory(
                 Notification.CATEGORY_ALARM
@@ -863,6 +940,9 @@ private fun startSound() {
     private fun stopRinging() {
 
         NurseKaalAlarmAudio.ringing = false
+        isRosterRinging = false
+        activeRoster = null
+        NurseKaalRosterAlarms.show(null)
 
         stopScreenOffMonitoring()
 
@@ -921,6 +1001,16 @@ class NurseKaalAlarmModule(
 
     override fun getName(): String =
         "NurseKaalAlarms"
+
+    @ReactMethod
+    fun syncRosterAlarms(json: String, promise: Promise) {
+        try {
+            promise.resolve(NurseKaalRosterAlarms.sync(context, json))
+        } catch (e: Exception) {
+            Log.e("NurseKaalAlarm", "Roster alarm sync failed", e)
+            promise.reject("ROSTER_ALARM_SYNC_ERROR", e.message, e)
+        }
+    }
 
     @ReactMethod
     fun requestFullScreenAlarmAccess(promise: Promise) {

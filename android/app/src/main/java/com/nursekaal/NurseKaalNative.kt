@@ -58,7 +58,8 @@ class NurseKaalPackage : ReactPackage {
         return listOf(
             NurseKaalNative(context),
             ShiftNotificationModule(context),
-            NurseKaalAlarmModule(context)
+            NurseKaalAlarmModule(context),
+            NurseKaalAlarmPreferencesModule(context)
         )
     }
 

@@ -65,6 +65,10 @@ import {
 
 import AlarmPreferences from './src/AlarmPreferences';
 
+import {
+  useRosterAlarms,
+  RosterAlarmCard,
+} from './src/RosterAlarms';
 
 
 const { monthly, daily } = require('./src/localExtraction');
@@ -495,6 +499,9 @@ export default function App() {
 
   const [ready, setReady] = useState(false);
 
+  const [rosterStorageLoaded, setRosterStorageLoaded] =
+  useState(false);
+
   const [tab, setTab] = useState('Home');
 
   const [clock, setClock] = useState(Date.now());
@@ -618,6 +625,8 @@ useEffect(() => {
 
       setData(restored);
 
+      setRosterStorageLoaded(true);
+
       const today = new Date();
 
       const currentYear = today.getFullYear();
@@ -688,6 +697,12 @@ useEffect(() => {
 
 
   const profile = data.profile;
+
+  const rosterAlarms = useRosterAlarms(
+  rosterStorageLoaded,
+  data.shifts,
+  profile,
+);
 
   const profileComplete = Boolean(
     String(profile.id || '').trim() && String(profile.name || '').trim(),
@@ -1901,8 +1916,9 @@ const countdownText =
           </Text>
 
           <Text style={S.muted}>
-            Calculated wake-up time only. Actual ringing alarms are not enabled
-            in this version.
+            {profile.autoRosterAlarms === true
+              ? 'Automatic roster alarms enabled. Verify the native schedule in Settings.'
+              : 'Calculated wake-up time only. Enable automatic roster alarms in Settings.'}
           </Text>
         </Card>
 
@@ -2149,7 +2165,7 @@ function renderCalendar() {
                 style={[
                   S.calendarStatNumber,
                   {
-                    color: visual.fg,
+                    color: visual.bg,
                   },
                 ]}
               >
@@ -2610,7 +2626,7 @@ function renderCalendar() {
                     style={[
                       S.calendarEditChipText,
                       {
-                        color: visual.bg,
+                        color: visual.fg,
                       },
                     ]}
                   >
@@ -3203,12 +3219,26 @@ function renderCalendar() {
   // SETTINGS
   // ------------------------------------------------
 
-  <AlarmPreferences />
-
   function renderSettings() {
     return (
       <>
         <Text style={S.heading}>Settings</Text>
+
+        <RosterAlarmCard
+          enabled={profile.autoRosterAlarms === true}
+          state={rosterAlarms}
+          onToggle={enabled =>
+            commit({
+              ...data,
+              profile: {
+                ...profile,
+                autoRosterAlarms: enabled,
+              },
+            })
+          }
+        />
+
+        <AlarmPreferences />
 
         <Card>
           <Text style={S.title}>Your profile</Text>
@@ -3372,7 +3402,7 @@ function renderCalendar() {
   <Text style={S.muted}>
     Hospital time zone: UTC+3.
     Notification countdowns update automatically.
-    Native ringing alarms are not yet enabled.
+    Manage automatic ringing alarms in Settings.
   </Text>
 
 </Card>
@@ -3414,21 +3444,7 @@ function renderCalendar() {
 
   </View>
 
-  <View style={S.wakeAlarmFeatureRow} />
 
-  <View style={S.wakeAlarmFeatureRow}>
-
-    <Text style={S.muted}>
-      Vibration
-    </Text>
-
-    <Text style={S.wakeAlarmValue}>
-      Enabled
-    </Text>
-
-  </View>
-
-  <View style={S.wakeAlarmFeatureRow} />
 
 
   <Button
@@ -4733,6 +4749,95 @@ calendarStatNumber: {
 },
 
 // Main calendar
+
+
+calendarMonthHeader: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 10,
+  paddingHorizontal: 6,
+},
+calendarArrow: {
+  width: 42,
+  height: 42,
+  borderRadius: 12,
+  backgroundColor: C.primaryLight,
+  alignItems: 'center',
+  justifyContent: 'center',
+},
+calendarMonthTitle: {
+  color: C.text,
+  fontSize: 22,
+  fontWeight: '800',
+  textAlign: 'center',
+},
+calendarYear: {
+  color: C.muted,
+  fontSize: 13,
+  fontWeight: '600',
+  textAlign: 'center',
+},
+calendarCoverage: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 7,
+  backgroundColor: C.primaryLight,
+  borderRadius: 12,
+  padding: 9,
+},
+calendarCoverageText: {
+  color: C.primaryDark,
+  fontSize: 13,
+  fontWeight: '700',
+},
+calendarHint: {
+  color: C.muted,
+  fontSize: 11,
+  lineHeight: 17,
+  paddingHorizontal: 4,
+},
+calendarDetailHeader: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: 12,
+},
+calendarDetailIcon: {
+  width: 54,
+  height: 54,
+  borderRadius: 16,
+  alignItems: 'center',
+  justifyContent: 'center',
+},
+calendarDetailTime: {
+  flex: 1,
+  padding: 12,
+  gap: 6,
+  backgroundColor: C.primaryLight,
+  borderRadius: 14,
+},
+calendarRestCard: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: 10,
+  padding: 12,
+  borderRadius: 14,
+  backgroundColor: C.off,
+},
+calendarEditChip: {
+  minWidth: 48,
+  minHeight: 42,
+  alignItems: 'center',
+  justifyContent: 'center',
+  borderRadius: 12,
+  paddingHorizontal: 10,
+  paddingVertical: 8,
+},
+calendarEditChipText: {
+  fontSize: 13,
+  fontWeight: '800',
+},
 
 calendarCardPremium: {
   padding: 8,
