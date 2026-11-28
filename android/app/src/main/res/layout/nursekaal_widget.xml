@@ -37,6 +37,21 @@
                     android:maxLines="1" android:ellipsize="end" />
             </LinearLayout>
         </LinearLayout>
+
+        <TextView
+    android:id="@+id/nk_widget_countdown"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="5dp"
+    android:layout_marginBottom="3dp"
+    android:text="Thu, 03 Dec - 5 days, 2 hrs and 30 mins"
+    android:textColor="#A5DFD4"
+    android:textSize="22sp"
+    android:textStyle="bold"
+    android:includeFontPadding="false"
+    android:maxLines="2"
+    android:ellipsize="end" />
+
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="horizontal" android:gravity="center_vertical"
             android:background="@drawable/nursekaal_widget_wake_panel" android:layout_marginTop="3dp"

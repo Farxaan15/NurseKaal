@@ -1,4 +1,4 @@
-﻿
+
 package com.nursekaal
 import android.util.Log
 import android.app.Activity
@@ -59,7 +59,9 @@ class NurseKaalPackage : ReactPackage {
             NurseKaalNative(context),
             ShiftNotificationModule(context),
             NurseKaalAlarmModule(context),
-            NurseKaalAlarmPreferencesModule(context)
+            NurseKaalAlarmPreferencesModule(context),
+            NurseKaalAlarmHealthModule(context),
+            NurseKaalPrivacyModule(context),
         )
     }
 

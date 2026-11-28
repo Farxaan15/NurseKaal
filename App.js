@@ -21,6 +21,10 @@ import {
   AlarmClock,
   Pencil,
   CalendarCheck,
+  ShieldCheck,
+  UserRound,
+  Bell,
+  LockKeyhole,
 } from 'lucide-react-native';
 
 import {
@@ -64,6 +68,9 @@ import {
 } from './src/alarms';
 
 import AlarmPreferences from './src/AlarmPreferences';
+import SettingsSection from './src/SettingsSection';
+import AlarmHealth from './src/AlarmHealth';
+import PrivacyReset from './src/PrivacyReset';
 
 import {
   useRosterAlarms,
@@ -3185,7 +3192,12 @@ function renderCalendar() {
     return (
       <>
         <Text style={S.heading}>Settings</Text>
+        <Text style={S.muted}>Tap a section to manage your preferences.</Text>
+        <SettingsSection title="Alarm health" subtitle="Check permissions and alarm readiness" icon={ShieldCheck}>
+          <AlarmHealth enabled={profile.autoRosterAlarms === true} roster={rosterAlarms} onTest={handleTestAlarm} />
+        </SettingsSection>
 
+        <SettingsSection title="Automatic roster alarms" subtitle={profile.autoRosterAlarms === true ? "Enabled · Manage wake-up alarms" : "Disabled · Manage wake-up alarms"} icon={AlarmClock}>
         <RosterAlarmCard
           enabled={profile.autoRosterAlarms === true}
           state={rosterAlarms}
@@ -3200,11 +3212,13 @@ function renderCalendar() {
           }
         />
 
-        <AlarmPreferences />
+        </SettingsSection>
 
-        <Card>
-          <Text style={S.title}>Your profile</Text>
+        <SettingsSection title="Alarm preferences" subtitle="Ringtone, volume, vibration and snooze" icon={Settings}>
+          <AlarmPreferences />
+        </SettingsSection>
 
+        <SettingsSection title="Your profile" subtitle="Roster identity and hospital" icon={UserRound}>
           <Text style={S.label}>{profile.name}</Text>
 
           <Text style={S.muted}>Employee ID: {profile.id}</Text>
@@ -3226,14 +3240,10 @@ function renderCalendar() {
             value={profile.hospital}
             onChangeText={value => editProfile('hospital', value)}
           />
-        </Card>
+        </SettingsSection>
 
        
-<Card>
-
-  <Text style={S.title}>
-    Shift and wake-up settings
-  </Text>
+<SettingsSection title="Shift and wake-up settings" subtitle="Duty times and preparation time" icon={Clock}>
 
   {shiftSettings ? (
 
@@ -3367,11 +3377,11 @@ function renderCalendar() {
     Manage automatic ringing alarms in Settings.
   </Text>
 
-</Card>
+</SettingsSection>
 
 
 
-<Card>
+<SettingsSection title="Test your alarm" subtitle="Check sound and lock-screen delivery" icon={AlarmClock}>
 
   <View style={S.wakeAlarmHeader}>
 
@@ -3386,7 +3396,7 @@ function renderCalendar() {
     <View style={S.flexOne}>
 
      <Text style={S.title}>
-      Test your alarm
+      Native alarm test
     </Text>
 
       <Text style={S.muted}>
@@ -3432,16 +3442,12 @@ function renderCalendar() {
     volume and works without internet.
   </Text>
 
-</Card>
+</SettingsSection>
 
      
 
 
-<Card>
-
-  <Text style={S.title}>
-    Shift notifications
-  </Text>
+<SettingsSection title="Shift notifications" subtitle="Countdown and notification privacy" icon={Bell}>
 
   <Text style={S.muted}>
     See your next shift, live countdown and duty
@@ -3577,15 +3583,11 @@ function renderCalendar() {
     }}
   />
 
-</Card>
+</SettingsSection>
 
 
           
-<Card>
-
-  <Text style={S.title}>
-    Google account
-  </Text>
+<SettingsSection title="Google account" subtitle="Manage your sign-in" icon={UserRound}>
 
   {!authReady ? (
 
@@ -3706,51 +3708,13 @@ function renderCalendar() {
     remain stored locally on this device.
   </Text>
 
-</Card>
+</SettingsSection>
 
 
-        <Card>
-          <Text style={S.title}>Privacy</Text>
-
-          <Text style={S.muted}>
-            Documents, identities and schedules remain on your device. Google
-            Sign-In uses the internet.
-          </Text>
-
-          <Button
-            secondary
-            danger
-            title="Erase local schedule and profile"
-            onPress={() =>
-              Alert.alert(
-                'Erase local data?',
-                'This removes the saved profile, calendar and import history.',
-                [
-                  {
-                    text: 'Cancel',
-                    style: 'cancel',
-                  },
-                  {
-                    text: 'Erase',
-                    style: 'destructive',
-                    onPress: async () => {
-                      const success = await commit(initial);
-
-                      if (success) {
-                        setPending(null);
-                        setQueued([]);
-                        setSelected(null);
-                        setProfileDraft(null);
-                        setReviewDate(null);
-                        navigate('Home');
-                      }
-                    },
-                  },
-                ],
-              )
-            }
-          />
-        </Card>
+        <SettingsSection title="Privacy" subtitle="Manage locally stored information" icon={LockKeyhole}>
+          <Text style={S.muted}>Roster extraction and scheduling are local. Google Sign-In uses the internet.</Text>
+          <PrivacyReset />
+        </SettingsSection>
       </>
     );
   }
