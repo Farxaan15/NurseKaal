@@ -83,6 +83,7 @@ import {
 
 
 const { monthly, daily } = require('./src/localExtraction');
+const { reviewMonthly } = require('./src/monthlyRecovery');
 
 const {
   dateKey,
@@ -221,10 +222,12 @@ function cleanName(value) {
 }
 
 function normalizeCode(value) {
-  return String(value || '')
+  const code = String(value || '')
     .trim()
     .toUpperCase()
     .replace(/[／⁄∕]/g, '/');
+  if (/^[?？]+$/.test(code)) return '';
+  return code;
 }
 
 function displayCode(value) {
@@ -1154,7 +1157,7 @@ async function saveShiftSettings() {
   // ------------------------------------------------
 
 
-async function processFiles(sourceFiles = queued) {
+async function processFiles(sourceFiles = queued, manualOnly = false) {
   if (importLock.current) {
     return;
   }
@@ -1169,7 +1172,7 @@ async function processFiles(sourceFiles = queued) {
     return;
   }
 
-  if (!native) {
+  if (!native && !manualOnly) {
     Alert.alert(
       'Native extraction unavailable',
       'Rebuild the Android application.',
@@ -1205,77 +1208,69 @@ async function processFiles(sourceFiles = queued) {
 
   try {
     const pages = [];
+    let failedFiles = 0;
 
-    for (const file of sourceFiles) {
-      // Monthly imports use physical-grid extraction.
-      // Daily imports use standard offline OCR.
+    for (const file of manualOnly ? [] : sourceFiles) {
+      try {
+        // Monthly imports use physical-grid extraction.
+        // Daily imports use standard offline OCR.
 
-      const raw = await recognizeDocument({
-        uri: file.uri,
-        type: importType,
-        profile,
-        year,
-        month: monthNumber,
-      });
-
-      const recognizedPages =
-        typeof raw === 'string'
-          ? JSON.parse(raw)
-          : raw;
-
-      if (!Array.isArray(recognizedPages)) {
-        throw new Error(
-          'Unexpected native recognition response.',
-        );
-      }
-
-      if (__DEV__) {
-        console.log(
-          '[NurseKaal] Native extraction diagnostics',
-          recognizedPages.map(page => ({
-            page: page.page,
-            method: page.method,
-            elements: page.elements?.length || 0,
-            gridAvailable: Boolean(page.grid),
-            gridStatus: page.grid?.status || 'unavailable',
-            headerAnchors: page.grid?.headerAnchors || 0,
-            slots: page.grid?.slots?.length || 0,
-          })),
-        );
-      }
-
-      for (const page of recognizedPages) {
-        pages.push({
-          ...page,
-          page: file.name + ' / ' + page.page,
+        const raw = await recognizeDocument({
+          uri: file.uri,
+          type: importType,
+          profile,
+          year,
+          month: monthNumber,
         });
+
+        const recognizedPages =
+          typeof raw === 'string'
+            ? JSON.parse(raw)
+            : raw;
+
+        if (!Array.isArray(recognizedPages)) {
+          throw new Error(
+            'Unexpected native recognition response.',
+          );
+        }
+
+        if (__DEV__) {
+          console.log(
+            '[NurseKaal] Native extraction diagnostics',
+            recognizedPages.filter(Boolean).map(page => ({
+              page: page.page,
+              method: page.method,
+              elements: page.elements?.length || 0,
+              gridAvailable: Boolean(page.grid),
+              gridStatus: page.grid?.status || 'unavailable',
+              headerAnchors: page.grid?.headerAnchors || 0,
+              slots: page.grid?.slots?.length || 0,
+            })),
+          );
+        }
+
+        for (const page of recognizedPages) {
+          if (!page || typeof page !== 'object') continue;
+          pages.push({
+            ...page,
+            page: file.name + ' / ' + page.page,
+          });
+        }
+      } catch (recognitionError) {
+        if (importType !== 'monthly') throw recognitionError;
+        failedFiles += 1;
       }
     }
 
-    if (!pages.length) {
+    if (!pages.length && importType !== 'monthly') {
       throw new Error(
         'No readable document pages were found.',
       );
     }
 
-    if (
-      importType === 'monthly' &&
-      !pages.some(page => Boolean(page.grid))
-    ) {
-      throw new Error(
-        'The native roster method returned no physical-grid data. ' +
-          'Check the installed Android module and rebuild if necessary.',
-      );
-    }
-
     const extracted =
       importType === 'monthly'
-        ? await monthly(
-            pages,
-            profile,
-            year,
-            monthNumber,
-          )
+        ? await reviewMonthly(monthly, pages, profile, year, monthNumber, failedFiles)
         : await daily(
             pages,
             profile,
@@ -1290,6 +1285,15 @@ async function processFiles(sourceFiles = queued) {
       throw new Error(
         'No schedule records were extracted.',
       );
+    }
+
+    if (__DEV__ && importType === 'monthly') {
+      console.log('[NurseKaal] Monthly review summary', {
+        mode: extracted.recoveryMode || 'standard',
+        total: extracted.records.length,
+        recovered: extracted.records.filter(record => !!normalizeCode(record.code)).length,
+        failedFiles,
+      });
     }
 
     const records = extracted.records.map(record => ({
@@ -1378,6 +1382,32 @@ async function processFiles(sourceFiles = queued) {
         .toUpperCase()
         .replace(/[／⁄∕]/g, '/'),
     });
+  }
+
+  // Mission 11.6: explicit bulk OFF review
+  function markMissingAsOff() {
+    if (pending?.type !== 'monthly') return;
+    const missing = pending.records.filter(record => !normalizeCode(record.code));
+    if (!missing.length) return;
+    const dates = new Set(missing.map(record => record.date));
+    Alert.alert(
+      'Mark remaining dates OFF?',
+      'Only continue if you checked every missing date in the original roster and confirmed it is a day off. Existing shift codes will not change.',
+      [
+        {text: 'Cancel', style: 'cancel'},
+        {text: 'Mark OFF', onPress: () => {
+          setPending(previous => {
+            if (previous !== pending) return previous;
+            return {...previous, records: previous.records.map(record =>
+              dates.has(record.date) && !normalizeCode(record.code)
+                ? {...record, code: '/', uncertain: true, manuallyEdited: true,
+                    manuallyVerified: false, evidence: 'OFF selected during manual review.'}
+                : record)};
+          });
+          setReviewFilter('all');
+        }},
+      ],
+    );
   }
 
   function nextMissingShift() {
@@ -2803,6 +2833,8 @@ function renderCalendar() {
           >
             {pending.identity === 'id_and_name'
               ? 'Employee ID and name matched'
+              : pending.identity === 'manual'
+              ? 'Confirm employee and roster manually'
               : 'Verify detected identity'}
           </Text>
 
@@ -2827,6 +2859,20 @@ function renderCalendar() {
 
           <Stat label="Total" value={reviewRecords.length} />
         </View>
+
+        {pending.recoveryMode === 'manual' && (
+          <View style={S.warningCard}>
+            <Text style={S.warningText}>We couldn't safely read the shifts. Enter them from your original roster.</Text>
+          </View>
+        )}
+        {pending.recoveryMode === 'partial' && (
+          <View style={S.warningCard}>
+            <Text style={S.warningText}>Partial roster recovered. Check every shift against the original.</Text>
+          </View>
+        )}
+        {monthlyReview && missingRecords.length > 0 && missingRecords.length < reviewRecords.length && (
+          <Button secondary title="Mark remaining as OFF" onPress={markMissingAsOff} disabled={busy || saving} />
+        )}
 
         {missingRecords.length > 0 && (
           <View style={S.warningCard}>
@@ -3171,6 +3217,10 @@ function renderCalendar() {
 
                 <Text style={S.muted}>All processing is local.</Text>
               </View>
+            )}
+
+            {importType === 'monthly' && (
+              <Button secondary title="Enter shifts manually" disabled={busy} onPress={() => processFiles(queued, true)} />
             )}
 
             <Button

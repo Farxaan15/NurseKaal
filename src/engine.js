@@ -1,3 +1,4 @@
+const {rosterTrace} = require('./rosterTrace');
 
 const pad = n => String(n).padStart(2, '0');
 
@@ -416,6 +417,10 @@ function reconstructDateGrid(band, expected, employee) {
   const averageHeight = median(band.map(height));
 
   let best = null;
+  const rejections = {shortDistance:0,pitch:0,origin:0,anchorCount:0,coverage:0};
+  let bestCountSeen = 0;
+  let smallestOriginGap = null;
+  let largestOriginGap = null;
 
   // Try pairs of known dates as possible grid anchors.
   for (let i = 0; i < band.length; i++) {
@@ -425,7 +430,7 @@ function reconstructDateGrid(band, expected, employee) {
 
       const dayDistance = b.day - a.day;
 
-      if (dayDistance < 5) continue;
+      if (dayDistance < 5) { rejections.shortDistance++; continue; }
 
       const pitch = (b.x - a.x) / dayDistance;
 
@@ -433,19 +438,24 @@ function reconstructDateGrid(band, expected, employee) {
         !Number.isFinite(pitch) ||
         pitch <= averageHeight * 0.5
       ) {
+        rejections.pitch++;
         continue;
       }
 
       const origin = a.x - (a.day - 1) * pitch;
 
       // First date cannot overlap the employee ID.
-      if (origin <= employee.right) continue;
+      const gap = origin - employee.right;
+      smallestOriginGap = smallestOriginGap === null ? gap : Math.min(smallestOriginGap, gap);
+      largestOriginGap = largestOriginGap === null ? gap : Math.max(largestOriginGap, gap);
+      if (origin <= employee.right) { rejections.origin++; continue; }
 
       const fit = scoreGrid(band, origin, pitch);
 
-      if (!fit || fit.count < minAnchors) continue;
+      bestCountSeen = Math.max(bestCountSeen, fit?.count || 0);
+      if (!fit || fit.count < minAnchors) { rejections.anchorCount++; continue; }
 
-      if (fit.coverage < expected * 0.75) continue;
+      if (fit.coverage < expected * 0.75) { rejections.coverage++; continue; }
 
       if (!best || fit.score > best.score) {
         best = fit;
@@ -453,7 +463,10 @@ function reconstructDateGrid(band, expected, employee) {
     }
   }
 
-  if (!best) return null;
+  if (!best) {
+    rosterTrace('exact-grid-decision', {reason:'no-fit',rejections,bestCountSeen,minAnchors,smallestOriginGap,largestOriginGap,averageHeight});
+    return null;
+  }
 
   const refined = refineGrid(best.points);
 
@@ -483,8 +496,10 @@ function reconstructDateGrid(band, expected, employee) {
 
   // Avoid excessive extrapolation outside observed dates.
   if (first > 3 || expected - last > 2) {
+    rosterTrace('exact-grid-decision', {reason:'edge-coverage',first,last,expected,rejections,bestCountSeen,minAnchors});
     return null;
   }
+  rosterTrace('exact-grid-decision', {reason:'accepted',first,last,expected,rejections,bestCountSeen,minAnchors});
 
   const knownDays = new Set(
     best.points.map(p => p.day),
@@ -592,6 +607,24 @@ function extractMonthly(
     const options = [];
 
     for (const employee of employeeTokens) {
+      // NK exact roster diagnostic v1
+      // Never log raw OCR text, employee ID or staff names.
+      const trimmed = employee.text.trim();
+      const idStart = trimmed.indexOf(id);
+      const before = idStart < 0 ? '' : trimmed.slice(0, idStart);
+      const after = idStart < 0 ? '' : trimmed.slice(idStart + id.length);
+      const shape = value => Array.from(value, ch => {
+        if (/\s/u.test(ch)) return 'space(U+' + ch.codePointAt(0).toString(16).toUpperCase() + ')';
+        if (/\p{L}/u.test(ch)) return 'letter';
+        if (/\p{N}/u.test(ch)) return 'digit';
+        return 'U+' + ch.codePointAt(0).toString(16).toUpperCase();
+      });
+      rosterTrace('exact-id-token', {
+        exact: trimmed === id, prefix: shape(before), suffix: shape(after),
+        numericRuns: (trimmed.match(/\d+/g) || []).map(n => n === id ? 'target' : 'other'),
+        box: [employee.left, employee.top, employee.right, employee.bottom],
+        width: width(employee), height: height(employee),
+      });
       const rowY = cy(employee);
 
       const employeeRow = elements.filter(
@@ -625,6 +658,11 @@ function extractMonthly(
       );
 
       const bands = createHeaderBands(anchors);
+      rosterTrace('exact-header-input', {
+        anchorCount: anchors.length,
+        bands: bands.map(b => ({days: b.map(a => a.day),
+          points: b.map(a => [a.day, a.x, a.y, height(a), Boolean(a.estimated)])})),
+      });
 
       for (const band of bands) {
         bestCount = Math.max(
@@ -646,7 +684,10 @@ function extractMonthly(
           employee,
         );
 
-        if (!grid) continue;
+        if (!grid) {
+          rosterTrace('strict-grid-rejected', {anchors: new Set(band.map(a => a.day)).size, reason: 'no-grid'});
+          continue;
+        }
 
         if (grid.error === 'MONTH_MISMATCH') {
           monthMismatch = true;
@@ -664,6 +705,15 @@ function extractMonthly(
         ).length;
 
         // A valid date grid alone is insufficient.
+        rosterTrace('strict-grid-cells', {
+          expected: totalDays,
+          populated,
+          minimum: Math.ceil(totalDays * 0.5),
+          inferred: Boolean(grid.inferred),
+          knownDays: [...grid.knownDays],
+          populatedDays: slots.filter(slot => slot.code).map(slot => slot.day),
+          uncertainDays: slots.filter(slot => slot.uncertain).map(slot => slot.day),
+        });
         if (populated < Math.ceil(totalDays * 0.5)) {
           continue;
         }
@@ -703,6 +753,13 @@ function extractMonthly(
       }
     }
 
+    rosterTrace('strict-page-result', {
+      elements: elements.length,
+      idMatches: employeeTokens.length,
+      headerAnchors: bestCount,
+      acceptedCandidates: options.length,
+      monthMismatch,
+    });
     diagnostics.push({
       page: page.page,
       method: page.method || 'unknown',

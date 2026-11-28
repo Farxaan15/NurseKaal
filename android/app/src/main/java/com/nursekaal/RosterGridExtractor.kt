@@ -3,6 +3,8 @@ package com.nursekaal
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognizer
@@ -98,7 +100,8 @@ object RosterGridExtractor {
 
     private fun verticalLines(
         bitmap: Bitmap,
-        employee: Token
+        employee: Token,
+        aboveOnly: Boolean = false
     ): List<Int> {
 
         val width = bitmap.width
@@ -113,7 +116,7 @@ object RosterGridExtractor {
         ).coerceIn(0, bitmap.height - 1)
 
         val bottom = (
-            employee.y.roundToInt() + radius
+            employee.y.roundToInt() + if (aboveOnly) 0 else radius
         ).coerceIn(top + 1, bitmap.height)
 
         val scores = DoubleArray(width)
@@ -447,6 +450,173 @@ object RosterGridExtractor {
         }
     }
 
+    // Retry blank/invalid cells with a padded, contrast-enhanced crop. Borders
+    // are excluded and the original bitmap is never mutated.
+    private fun retryCell(bitmap: Bitmap, recognizer: TextRecognizer,
+                          left: Int, top: Int, right: Int, bottom: Int): String {
+        val mx = maxOf(1, ((right-left)*.09).roundToInt())
+        val my = maxOf(1, ((bottom-top)*.10).roundToInt())
+        val w = right-left-2*mx
+        val h = bottom-top-2*my
+        if (w<3 || h<3 || left+mx<0 || top+my<0 || right-mx>bitmap.width || bottom-my>bitmap.height) return ""
+        val pixels = IntArray(w*h)
+        bitmap.getPixels(pixels,0,w,left+mx,top+my,w,h)
+        // Lighten the local colored background, retaining dark glyphs.
+        val gray = pixels.map { (Color.red(it)*.299+Color.green(it)*.587+Color.blue(it)*.114).roundToInt() }
+        val sorted = gray.sorted()
+        val low = sorted[(sorted.size*.04).toInt()]
+        val high = sorted[(sorted.size*.80).toInt()]
+        if (high-low<24) return ""
+        for (i in pixels.indices) {
+            val v = ((gray[i]-low)*255.0/(high-low)).roundToInt().coerceIn(0,255)
+            pixels[i] = Color.rgb(v,v,v)
+        }
+        val normalized = Bitmap.createBitmap(pixels,w,h,Bitmap.Config.ARGB_8888)
+        var enlarged: Bitmap? = null
+        var padded: Bitmap? = null
+        try {
+            val scale = (120.0/h).coerceIn(1.0,6.0)
+            val scaled = Bitmap.createScaledBitmap(normalized,(w*scale).roundToInt(),(h*scale).roundToInt(),true)
+            enlarged = scaled
+            val target = Bitmap.createBitmap(scaled.width+32,scaled.height+32,Bitmap.Config.ARGB_8888)
+            padded = target
+            target.eraseColor(Color.WHITE)
+            Canvas(target).drawBitmap(scaled,16f,16f,Paint(Paint.FILTER_BITMAP_FLAG))
+            val text = Tasks.await(recognizer.process(InputImage.fromBitmap(target,0))).text
+                .trim().replace(Regex("[\\s]+"), "")
+            return ShiftSymbolDetector.recoverShiftCode(scaled, text)
+        } finally {
+            padded?.recycle()
+            if (enlarged != null && enlarged !== normalized) enlarged.recycle()
+            normalized.recycle()
+        }
+    }
+
+    private fun validRecoveryCode(code: String): Boolean =
+        code.matches(Regex("(?:[A-Za-z][A-Za-z0-9]{0,11}|/|[0-9]{1,2}[A-Za-z][A-Za-z0-9]{0,8})"))
+
+    // A border inferred from a projection must also be visible within the actual row.
+    private fun localVertical(bitmap: Bitmap, expected: Int, row: RosterCellGeometry.Row, pitch: Double): Int? {
+        val radius = maxOf(2,(pitch*.09).roundToInt())
+        val top = row.top + maxOf(1,(row.height*.12).roundToInt())
+        val bottom = row.bottom - maxOf(1,(row.height*.12).roundToInt())
+        if (top>=bottom || top<0 || bottom>bitmap.height) return null
+        val start = (expected-radius).coerceIn(0,bitmap.width-1)
+        val end = (expected+radius).coerceIn(start,bitmap.width-1)
+        val scores = DoubleArray(end-start+1)
+        for (y in top until bottom) for (x in start..end) if (dark(bitmap.getPixel(x,y))) scores[x-start]++
+        for (i in scores.indices) scores[i] /= (bottom-top).toDouble()
+        val candidates = peaks(scores,.52).map { it+start }
+        return candidates.singleOrNull()
+    }
+
+    // Second pass: anchor the physical borders independently of an oversized ID token.
+    // Re-read the isolated ID before reading ANY shifts. Only measured row/cell bounds are used.
+    private fun recoverPhysicalCells(
+        bitmap: Bitmap, recognizer: TextRecognizer, allTokens: List<Token>, employee: Token,
+        employeeId: String, expected: Int, vertical: List<Int>, result: JSONObject, previousStatus: String
+    ): JSONObject {
+        val trace = JSONObject().put("version", "11.6").put("previousStatus", previousStatus)
+        result.put("cellRecovery", trace)
+        fun fail(reason: String): JSONObject {
+            trace.put("reason", reason)
+            return result.put("status", previousStatus)
+        }
+        val anchors = allTokens.mapNotNull { t ->
+            val day = t.text.trim().takeIf { it.matches(Regex("[0-9]{1,2}")) }?.toIntOrNull()
+            if (day == null || day !in 1..31 || t.x <= employee.x || t.y >= employee.y - employee.height) null
+            else RosterCellGeometry.Anchor(day, t.x, t.y, t.height)
+        }
+        trace.put("anchorTokens", anchors.size).put("physicalLines", JSONArray(vertical))
+        val regular = RosterCellGeometry.fit(anchors, vertical, expected, employee.left, employee.x)
+        // Last employee rows often have whitespace below the table; a projection
+        // above the row recovers borders that would otherwise be diluted.
+        val above = verticalLines(bitmap, employee, aboveOnly = true)
+        val alternate = RosterCellGeometry.fit(anchors, above, expected, employee.left, employee.x)
+        if (regular != null && alternate != null && regular.borders.zip(alternate.borders).any { (a,b) ->
+                a!=null && b!=null && kotlin.math.abs(a-b)>regular.pitch*.20 }) return fail("competing-physical-grids")
+        val useAbove = alternate != null && (regular == null || alternate.borders.count { it!=null } > regular.borders.count { it!=null })
+        val grid = (if (useAbove) alternate else regular) ?: return fail("no-physical-grid")
+        val chosenLines = if (useAbove) above else vertical
+        trace.put("projection",if (useAbove) "above-row" else "centered").put("physicalLines",JSONArray(chosenLines))
+        trace.put("anchors", grid.anchors).put("pitch", grid.pitch)
+            .put("borders", JSONArray(grid.borders.map { it ?: JSONObject.NULL }))
+        val start = grid.borders.first() ?: return fail("missing-first-border")
+        // The previous physical border is the ID column's left edge.
+        val idLeft = chosenLines.filter { it < start && it <= employee.left }.maxOrNull()
+            ?: return fail("missing-id-border")
+        if (start-idLeft < grid.pitch*.7 || start-idLeft > grid.pitch*4.5) return fail("id-cell-width")
+        val horizontal = horizontalLines(bitmap, idLeft+2, start-2, employee)
+        val row = RosterCellGeometry.seedRow(horizontal, employee.y, employee.height)
+            ?: return fail("id-row-not-verified")
+        trace.put("idRow", JSONArray(listOf(row.top,row.bottom)))
+        val isolated = try { readCell(bitmap, recognizer, idLeft, row.top, start, row.bottom) }
+            catch (_: Exception) { "" }
+        // Retry only if the first read is empty/non-numeric; a conflicting numeric ID is not overridden.
+        val retriedId = if (isolated.isBlank() || !isolated.matches(Regex("[0-9]+"))) {
+            try { retryCell(bitmap, recognizer, idLeft, row.top, start, row.bottom) } catch (_: Exception) { "" }
+        } else ""
+        val idVerified = isolated.trim() == employeeId || retriedId.trim() == employeeId
+        trace.put("isolatedIdVerified", idVerified)
+        if (!idVerified) {
+            val conflicting = listOf(isolated,retriedId).any { it.matches(Regex("[0-9]+")) && it != employeeId }
+            return fail(if (conflicting) "isolated-id-conflict" else "isolated-id-not-verified")
+        }
+        val slots = JSONArray()
+        val recovered = JSONArray()
+        val missing = JSONArray()
+        val rowGeometry = JSONArray()
+        var previous = row
+        var lost = 0
+        val name = allTokens.filter { it.y>row.top && it.y<row.bottom && it.right<=idLeft+2 }
+            .sortedBy { it.left }.joinToString(" ") { it.text }
+        for (day in 1..expected) {
+            val left = grid.borders[day-1]
+            val right = grid.borders[day]
+            var code = ""
+            var reason = "missing-border"
+            if (left != null && right != null && lost <= 2) {
+                // Measure horizontal lines locally over up to three neighboring cells.
+                // This follows scan skew, rather than projecting the whole row as flat.
+                val windowLeft = grid.borders.getOrNull(maxOf(0,day-2)) ?: left
+                val windowRight = grid.borders.getOrNull(minOf(expected,day+1)) ?: right
+                val localLines = horizontalLines(bitmap, windowLeft+2, windowRight-2, employee)
+                val local = RosterCellGeometry.followRow(localLines, previous, row)
+                if (local != null) {
+                    previous = local
+                    lost = 0
+                    // Check actual borders within the row, not just global projections.
+                    val cellLines = horizontalLines(bitmap, left+2, right-2, employee)
+                    val cellRow = RosterCellGeometry.confirmCellRow(cellLines, local)
+                    if (cellRow != null && kotlin.math.abs(cellRow.center-local.center)<=row.height*.22) {
+                        val actualLeft = localVertical(bitmap,left,cellRow,grid.pitch)
+                        val actualRight = localVertical(bitmap,right,cellRow,grid.pitch)
+                        if (actualLeft != null && actualRight != null && actualRight-actualLeft>=grid.pitch*.65) {
+                            reason = "unreadable"
+                            code = try { readCell(bitmap, recognizer, actualLeft, cellRow.top, actualRight, cellRow.bottom) }
+                                catch (_: Exception) { "" }
+                            if (!validRecoveryCode(code)) {
+                                val retry = try { retryCell(bitmap, recognizer, actualLeft, cellRow.top, actualRight, cellRow.bottom) }
+                                    catch (_: Exception) { "" }
+                                code = retry
+                            }
+                            if (!validRecoveryCode(code)) code = ""
+                            if (code.isNotBlank()) reason = "read"
+                            rowGeometry.put(JSONObject().put("day",day).put("top",cellRow.top).put("bottom",cellRow.bottom))
+                        } else reason = "cell-vertical-not-verified"
+                    } else reason = "cell-row-not-verified"
+                } else { reason = "row-tracking-lost"; lost++ }
+            } else if (lost > 2) reason = "row-tracking-lost" else lost++
+            if (code.isNotBlank()) recovered.put(day) else missing.put(JSONObject().put("day",day).put("reason",reason))
+            slots.put(JSONObject().put("day",day).put("code",code).put("uncertain",true))
+        }
+        trace.put("recoveredDays",recovered).put("missing",missing).put("rows",rowGeometry)
+        if (recovered.length()==0) return fail("no-readable-cells")
+        trace.put("reason","success")
+        return result.put("status","success").put("detectedId",employeeId).put("detectedName",name)
+            .put("headerAnchors",grid.anchors).put("rowTop",row.top).put("rowBottom",row.bottom).put("slots",slots)
+    }
+
     fun extract(
         bitmap: Bitmap,
         elements: JSONArray,
@@ -497,15 +667,18 @@ object RosterGridExtractor {
             vertical.size
         )
 
+        if (employee.text.trim() != employeeId) {
+            return recoverPhysicalCells(bitmap, recognizer, allTokens, employee, employeeId,
+                expectedDays, vertical, result, "attached-id")
+        }
+
         val grid = findGrid(
             vertical,
             employee,
             allTokens,
             expectedDays
-        ) ?: return result.put(
-            "status",
-            "grid-not-verified"
-        )
+        ) ?: return recoverPhysicalCells(bitmap, recognizer, allTokens, employee, employeeId,
+            expectedDays, vertical, result, "grid-not-verified")
 
         result.put(
             "headerAnchors",
@@ -537,10 +710,8 @@ object RosterGridExtractor {
             employee.top < rowTop - 3 ||
             employee.bottom > rowBottom + 3
         ) {
-            return result.put(
-                "status",
-                "employee-row-not-verified"
-            )
+            return recoverPhysicalCells(bitmap, recognizer, allTokens, employee, employeeId,
+                expectedDays, vertical, result, "employee-row-not-verified")
         }
 
         val detectedName = allTokens
@@ -556,14 +727,18 @@ object RosterGridExtractor {
 
         for (day in 1..expectedDays) {
 
-            val code = readCell(
+            var code = try { readCell(
                 bitmap,
                 recognizer,
                 grid.borders[day - 1],
                 rowTop,
                 grid.borders[day],
                 rowBottom
-            )
+            ) } catch (_: Exception) { "" }
+            if (code.isBlank()) {
+                code = try { retryCell(bitmap, recognizer, grid.borders[day - 1], rowTop,
+                    grid.borders[day], rowBottom) } catch (_: Exception) { "" }
+            }
 
             slots.put(
                 JSONObject()

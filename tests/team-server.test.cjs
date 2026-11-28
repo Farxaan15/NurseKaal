@@ -62,3 +62,18 @@ test('same hospital group members can exchange without colleague connection; rev
  await h.call('alice','swapRequest',dates);let sid=(await h.call('alice','status')).swaps[0].id;await h.call('bob','swapAccept',{id:sid});await h.call('alice','swapApprove',{id:sid,confirmed:true});await h.call('bob','groupShare',{group:g,enabled:false});await assert.rejects(h.call('bob','swapApprove',{id:sid,confirmed:true}));assert.equal(h.store.get('nursekaalConnectCalendars/alice').revision,1);
  await h.call('alice','swapCancel',{id:sid});await h.call('bob','groupShare',{group:g,enabled:true});await h.call('alice','swapRequest',dates);sid=(await h.call('alice','status')).swaps[0].id;await h.call('bob','swapAccept',{id:sid});await h.call('alice','swapApprove',{id:sid,confirmed:true});await h.call('bob','swapApprove',{id:sid,confirmed:true});assert.equal(h.store.get('nursekaalConnectCalendars/alice').revision,2);
 });
+
+test('hospital completion preserves generation, invitations, contacts and calendar revision',async()=>{
+ const h=harness();await h.setup();const p=h.store.get('nursekaalConnectProfiles/alice');p.employeeId='A123';p.hospital='';
+ const before=await h.call('alice','status');const change={employeeId:'A123',rosterName:p.rosterName,offsetMinutes:180,previousHospital:'',hospital:'Test'};
+ await assert.rejects(h.call(null,'updateHospital',change));await assert.rejects(h.call('alice','updateHospital',{...change,employeeId:'other'}));
+ await h.call('alice','updateHospital',change);const after=await h.call('alice','status');assert.equal(after.active,true);assert.equal(after.code,before.code);assert.equal(after.contacts.length,before.contacts.length);assert.equal(after.standard,false);assert.equal(h.store.get('nursekaalConnectProfiles/alice').createdAt,100);assert.equal(h.store.get('nursekaalConnectCalendars/alice').revision,1);
+ await assert.rejects(h.call('alice','updateHospital',{...change,hospital:'stale'}));
+ await h.call('bob','groupCreate',{name:'Hospital'});const g=(await h.call('bob','status')).groups[0];const v=await h.call('bob','groupView',{group:g.id,month:h.M});await h.call('alice','groupJoin',{code:v.code});
+ await assert.rejects(h.call('alice','updateHospital',{...change,previousHospital:'Test',hospital:'Other'}),/Leave your existing hospital teams/);
+ await h.call('alice','updateHospital',{...change,previousHospital:'Test',hospital:' test '});assert.equal(h.store.get('nursekaalConnectProfiles/alice').hospital,'test');
+});
+test('hospital transfer blocked for active exchanges; social group survives transfer',async()=>{
+ const h=harness();await h.setup();const p=h.store.get('nursekaalConnectProfiles/alice');p.employeeId='A123';const change={employeeId:'A123',rosterName:p.rosterName,offsetMinutes:180,previousHospital:'Test',hospital:'Other'};
+ await h.call('alice','groupCreate',{name:'Social',type:'social'});for(const [u,v] of [['alice','bob'],['bob','alice']])await h.call(u,'share',{uid:v,enabled:true});await h.call('alice','swapRequest',{uid:'bob',dateA:'2099-12-03',dateB:'2099-12-06'});const s=(await h.call('alice','status')).swaps[0];await assert.rejects(h.call('alice','updateHospital',change),/Close active exchanges/);await h.call('alice','swapCancel',{id:s.id});await h.call('alice','updateHospital',change);const a=await h.call('alice','status');assert.equal(a.groups[0].type,'social');assert.equal(a.contacts[0].sameHospital,false);assert.equal(h.store.get('nursekaalConnectCalendars/alice').revision,1);
+});

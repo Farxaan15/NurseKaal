@@ -5,6 +5,7 @@ import {assertConnectAccount} from './connectProfiles';
 import {calendarIdentity,enableCalendar,syncCalendar,deleteCalendar,readRecoveryCalendar} from './connectCalendar';
 const {makeMonths,canonical,countDays,restoreShifts,validateMonths}=require('./connectCalendarPayload');
 const {reconcileChanges}=require('./teamReconcile');
+const {sessionHospitalChange}=require('./connectHospital');
 const key=uid=>'nursekaal.connect.calendar.v1:'+uid;
 const identityKey=p=>JSON.stringify(p);
 const blank=uid=>({uid,ready:true,baseline:null,identity:null,lastSync:null});
@@ -68,6 +69,18 @@ export function useConnectCalendar({uid,ready,profile,shifts,onRestore,onReconci
         return;
       }
       if(!identity || !months) throw Error(initial.payload.error || 'Local calendar unavailable.');
+      if(action==='resumeHospital') {
+        const prior=initial.session;
+        if(!prior.baseline||!sessionHospitalChange(prior.identity,identity)) throw Error('No hospital change to review.');
+        const remote=await readRecoveryCalendar(id,identity);guard();
+        if(!remote.active) throw Error('Online calendar is inactive. Enable sync again after reviewing it.');
+        const differs=remote.revision!==prior.baseline.revision||canonical(remote.months)!==canonical(prior.baseline.months);
+        setBlocked(differs);setPreview(differs?remote.months:null);
+        // Retain the old baseline, never adopt unseen calendar changes or write the server here.
+        await persist(id,{...prior,identity:identityKey(identity)});
+        setMessage(differs?'Cloud calendar differs. Review before continuing.':'Calendar synchronized.');
+        return;
+      }
       if(action==='preview') {
         const remote=await readRecoveryCalendar(id,identity);guard();
         setPreview(remote.months);setMessage(remote.active?'Cloud calendar loaded for comparison.':'Cloud calendar is not active.');return;
@@ -157,6 +170,7 @@ export function useConnectCalendar({uid,ready,profile,shifts,onRestore,onReconci
   return {
     blocked, preview, configured: !!activeSession?.baseline,
     consentKey: JSON.stringify([uid, payload.identity]),
+    hospitalChanged: !!(activeSession?.baseline && payload.identity && sessionHospitalChange(activeSession.identity,payload.identity)),
     enabled, dirty, busy, loaded: !!activeSession?.ready,
     message: payload.error || message, localCount,
     invalid: !!payload.error,

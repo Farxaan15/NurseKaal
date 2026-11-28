@@ -25,7 +25,8 @@ const fingerprint=p=>p.createdAt?.toMillis?.()||0;
 const valid=(m,p)=>!!(m&&p&&m.active&&m.generation===fingerprint(p));
 function cap(a,n=40){requireIt(a.length<n,'Limit reached. Remove an old item first.');}
 async function read(t,r){const s=await t.get(r);return s.exists?s.data():null;}
-async function person(t,u){const p=await read(t,profile(u));const m=await read(t,member(u));return {p,m,ok:valid(m,p)};}
+const personCache=new WeakMap();
+async function person(t,u){let cache=personCache.get(t);if(!cache){cache=new Map();personCache.set(t,cache);}if(!cache.has(u))cache.set(u,Promise.all([read(t,profile(u)),read(t,member(u))]).then(([p,m])=>({p,m,ok:valid(m,p)})));return cache.get(u);}
 async function active(t,u){const v=await person(t,u);requireIt(v.ok,'Activate your team profile first.');return v;}
 function edge(m,u){return m.contacts?.[u]||null;}
 function blocked(a,b,u,v){return edge(a,v)?.status==='blocked'||edge(b,u)?.status==='blocked';}
@@ -60,9 +61,23 @@ exports.nursekaalTeam=onCall({region:'us-central1',timeoutSeconds:60,maxInstance
  const u=req.auth?.uid; if(!u)throw new HttpsError('unauthenticated','Sign in to continue.');
  const d=req.data||{}, op=typeof d.op==='string'?d.op:'';
  try{let notifications=[];const result=await db.runTransaction(async t=>{
-  notifications=[];
+  notifications=[];personCache.delete(t);
   const event=(tx,who,m,msg)=>{recordEvent(tx,who,m,msg);notifications.push(who);};
   const self=await person(t,u),a=self.m;
+  // Authenticated, explicit hospital-only edit. Never replace the profile or its generation.
+  if(op==='updateHospital'){
+   const p=self.p;requireIt(p,'Create your private profile first.');
+   requireIt(typeof d.hospital==='string'&&d.hospital.length<=160&&!/[\x00-\x1f\x7f]/.test(d.hospital),'Enter a valid hospital name.');
+   requireIt(d.employeeId===p.employeeId&&d.rosterName===p.rosterName&&d.offsetMinutes===p.offsetMinutes,'Employee identity changed. Verify your profile.');
+   requireIt(d.previousHospital===p.hospital,'Your profile changed on another device. Refresh first.');
+   const hospital=d.hospital.trim();if(hospital===p.hospital)return {hospital};
+   const changed=hospitalKey(p)!==hospitalKey({hospital});
+   if(self.ok&&changed){
+    for(const g of arr(a.groups)){const x=await read(t,group(g));if(x?.members?.[u]?.generation!==a.generation||groupType(x)!=='hospital')continue;requireIt(!!hospitalKey({hospital})&&hospitalKey({hospital})===await groupHospital(t,x),'Leave your existing hospital teams before changing hospital. Restore your previous hospital in Settings to access them.');}
+    for(const sid of arr(a.swaps)){const x=await read(t,swap(sid));if(x&&(x.a===u||x.b===u)&&x.generations?.[u]===a.generation)requireIt(!['pending','accepted'].includes(x.status),'Close active exchanges before changing hospital. Restore your previous hospital in Settings first.');}
+   }
+   t.update(profile(u),{hospital});if(self.ok&&changed)t.update(member(u),{standard:false});return {hospital};
+  }
   if(op==='activate'){
    requireIt(self.p,'Create your private profile first.');if(self.ok)return {code:a.code};
    const c=code();const existing=await read(t,invite(c));requireIt(!existing,'Try again.');
@@ -71,9 +86,11 @@ exports.nursekaalTeam=onCall({region:'us-central1',timeoutSeconds:60,maxInstance
   if(op==='status'&&!self.ok)return {active:false};
   requireIt(self.ok,'Activate your team profile first.');
   if(op==='status'){
-   const contacts=[];for(const [v,e] of Object.entries(a.contacts||{})){const b=await person(t,v);if(b.ok&&e.generation===b.m.generation&&edge(b.m,u)?.generation===a.generation)contacts.push({...card(v,b.p),sameHospital:sameHospital(self.p,b.p),status:e.status,share:e.share===true,sharedWithMe:edge(b.m,u)?.share===true,canUnblock:e.blockedBy===u});}
-   const groups=[];for(const g of arr(a.groups)){const x=await read(t,group(g));if(x?.members?.[u]?.generation===a.generation){const posts=await visiblePosts(t,x,u,a),latest=posts[0];groups.push({id:g,name:x.name,type:groupType(x),count:Object.keys(x.members).length,owner:x.owner===u,unread:posts.filter(p=>p.uid!==u&&!seenPost(x.members[u],p)).length,lastAt:latest?.at||0,createdAt:x.createdAt||0,lastPost:latest?.body||''});}}
-   const swaps=[];for(const s of arr(a.swaps).slice(0,40)){const x=await read(t,swap(s));if(x&&(x.a===u||x.b===u)){const v=x.a===u?x.b:x.a;const b=await person(t,v);if(b.ok&&x.generations?.[u]===a.generation&&x.generations?.[v]===b.m.generation)swaps.push({id:s,a:x.a,b:x.b,dateA:x.dateA,dateB:x.dateB,codeA:x.codeA,codeB:x.codeB,status:x.status,approval:x.approval,other:b.p.rosterName});}}
+   const [contacts,groups,swaps]=await Promise.all([
+    Promise.all(Object.entries(a.contacts||{}).map(async ([v,e])=>{const b=await person(t,v);return b.ok&&e.generation===b.m.generation&&edge(b.m,u)?.generation===a.generation?{...card(v,b.p),sameHospital:sameHospital(self.p,b.p),status:e.status,share:e.share===true,sharedWithMe:edge(b.m,u)?.share===true,canUnblock:e.blockedBy===u}:null;})).then(xs=>xs.filter(Boolean)),
+    Promise.all(arr(a.groups).map(async g=>{const x=await read(t,group(g));if(x?.members?.[u]?.generation!==a.generation)return null;const posts=await visiblePosts(t,x,u,a),latest=posts[0];return {id:g,name:x.name,type:groupType(x),count:Object.keys(x.members).length,owner:x.owner===u,unread:posts.filter(p=>p.uid!==u&&!seenPost(x.members[u],p)).length,lastAt:latest?.at||0,createdAt:x.createdAt||0,lastPost:latest?.body||''};})).then(xs=>xs.filter(Boolean)),
+    Promise.all(arr(a.swaps).slice(0,40).map(async sid=>{const x=await read(t,swap(sid));if(!x||(x.a!==u&&x.b!==u))return null;const v=x.a===u?x.b:x.a,b=await person(t,v);return b.ok&&x.generations?.[u]===a.generation&&x.generations?.[v]===b.m.generation?{id:sid,a:x.a,b:x.b,dateA:x.dateA,dateB:x.dateB,codeA:x.codeA,codeB:x.codeB,status:x.status,approval:x.approval,other:b.p.rosterName}:null;})).then(xs=>xs.filter(Boolean)),
+   ]);
    groups.sort((a,b)=>b.lastAt-a.lastAt||b.createdAt-a.createdAt||a.name.localeCompare(b.name));return {active:true,code:a.code,contacts,groups,swaps,events:arr(a.events),definitions:arr(a.definitions),standard:a.standard===true,push:!!a.token};
   }
   if(op==='setCode'){
@@ -120,7 +137,7 @@ exports.nursekaalTeam=onCall({region:'us-central1',timeoutSeconds:60,maxInstance
   if(op.startsWith('group')||op==='offerPost'||op==='offerClose'){
    const g=key(d.group),x=await read(t,group(g));requireIt(x?.members?.[u]?.generation===a.generation,'You are not a member.');const own=x.owner===u;
    if(op==='groupView'){
-    requireIt(monthOK(d.month),'Invalid month.');const people=[];for(const [v,e] of Object.entries(x.members)){const b=await person(t,v);if(!b.ok||e.generation!==b.m.generation||blocked(a,b.m,u,v))continue;const m=(v===u||e.share)?await readMonth(t,v,d.month):null;people.push({...card(v,b.p),sameHospital:sameHospital(self.p,b.p),share:e.share,codes:m?.codes||null,definitions:m?arr(b.m.definitions):[],offsetMinutes:b.p.offsetMinutes});}const hospital=groupType(x)==='hospital'&&!!hospitalKey(self.p)&&hospitalKey(self.p)===await groupHospital(t,x);const posts=arr(x.posts).filter(p=>people.some(v=>v.uid===p.uid)).map(p=>{const recipients=people.filter(v=>v.uid!==p.uid);return {...p,seen:p.uid===u||seenPost(x.members[u],p),seenCount:recipients.filter(v=>seenPost(x.members[v.uid],p)).length,recipientCount:recipients.length};});return {id:g,name:x.name,type:groupType(x),memberCount:Object.keys(x.members).length,canSwap:hospital,owner:own,code:own?x.code:null,members:people,sharing:x.members[u].share,posts,offers:hospital?arr(x.offers).filter(p=>people.some(v=>v.uid===p.uid&&v.share&&v.sameHospital)&&Date.parse(p.date)>Date.now()):[]};
+    requireIt(monthOK(d.month),'Invalid month.');const people=(await Promise.all(Object.entries(x.members).map(async ([v,e])=>{const b=await person(t,v);if(!b.ok||e.generation!==b.m.generation||blocked(a,b.m,u,v))return null;const m=(v===u||e.share)?await readMonth(t,v,d.month):null;return {...card(v,b.p),sameHospital:sameHospital(self.p,b.p),share:e.share,codes:m?.codes||null,definitions:m?arr(b.m.definitions):[],offsetMinutes:b.p.offsetMinutes};}))).filter(Boolean);const hospital=groupType(x)==='hospital'&&!!hospitalKey(self.p)&&hospitalKey(self.p)===await groupHospital(t,x);const posts=arr(x.posts).filter(p=>people.some(v=>v.uid===p.uid)).map(p=>{const recipients=people.filter(v=>v.uid!==p.uid);return {...p,seen:p.uid===u||seenPost(x.members[u],p),seenCount:recipients.filter(v=>seenPost(x.members[v.uid],p)).length,recipientCount:recipients.length};});return {id:g,name:x.name,type:groupType(x),memberCount:Object.keys(x.members).length,canSwap:hospital,owner:own,code:own?x.code:null,members:people,sharing:x.members[u].share,posts,offers:hospital?arr(x.offers).filter(p=>people.some(v=>v.uid===p.uid&&v.share&&v.sameHospital)&&Date.parse(p.date)>Date.now()):[]};
    }
    if(op==='groupRead'){
     requireIt(Array.isArray(d.ids)&&d.ids.length<=20&&d.ids.every(safeId),'Invalid announcements.');const posts=await visiblePosts(t,x,u,a),wanted=new Set(d.ids),old=new Set(arr(x.members[u].seenPosts));const seenPosts=posts.filter(p=>p.uid!==u&&(wanted.has(p.id)||old.has(p.id))).map(p=>p.id);t.update(group(g),{members:{...x.members,[u]:{...x.members[u],seenPosts}}});return {};
