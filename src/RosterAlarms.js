@@ -1,16 +1,6 @@
+import {AppAlert as Alert} from './NurseKaalAlert';
 import React, {useEffect, useState} from 'react';
-import {
-  Alert,
-  AppState,
-  NativeModules,
-  PermissionsAndroid,
-  Platform,
-  StyleSheet,
-  Switch,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import {AppState, NativeModules, PermissionsAndroid, Platform, StyleSheet, Switch, Text, TouchableOpacity, View} from 'react-native';
 
 const {buildRosterAlarmPlan} = require('./rosterAlarmPlan');
 
@@ -177,16 +167,16 @@ export function RosterAlarmCard({enabled, state, onToggle}) {
 }
 
 const S = StyleSheet.create({
-  card: {backgroundColor: '#FFFFFF', borderRadius: 18, padding: 16, borderWidth: 1, borderColor: '#E1E8ED', gap: 12},
+  card: {backgroundColor: '#FCFEFD', borderRadius: 20, padding: 16, borderWidth: 0, borderColor: '#E1E8ED', gap: 10, elevation: 0, shadowOpacity: 0},
   row: {flexDirection: 'row', alignItems: 'center', gap: 12},
   flex: {flex: 1, gap: 4},
-  title: {fontSize: 17, fontWeight: '800', color: '#132E38'},
-  body: {fontSize: 13, lineHeight: 19, color: '#647985'},
-  panel: {backgroundColor: '#E4F5F0', borderRadius: 13, padding: 13, gap: 8},
+  title: {fontSize: 16, fontWeight: '700', color: '#173B3B', lineHeight: 22},
+  body: {fontSize: 13, lineHeight: 19, color: '#4D6765'},
+  panel: {backgroundColor: '#DDEFE8', borderRadius: 13, padding: 13, gap: 8},
   label: {fontSize: 14, fontWeight: '700', color: '#065F58'},
   next: {gap: 5},
   time: {fontSize: 19, fontWeight: '800', color: '#132E38'},
   warning: {color: '#946018', fontSize: 13, lineHeight: 19},
-  button: {borderWidth: 1, borderColor: '#B9D8D0', borderRadius: 12, padding: 12, alignItems: 'center'},
+  button: {borderWidth: 0, borderColor: '#B9D8D0', borderRadius: 12, padding: 12, alignItems: 'center', backgroundColor: '#DDEFE8', minHeight: 48},
   buttonText: {color: '#087F75', fontSize: 14, fontWeight: '700'},
 });

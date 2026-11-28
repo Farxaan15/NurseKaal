@@ -1,5 +1,6 @@
+import {AppAlert as Alert} from './NurseKaalAlert';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {AppState,Alert} from 'react-native';
+import {AppState} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {assertConnectAccount} from './connectProfiles';
 import {calendarIdentity,enableCalendar,syncCalendar,deleteCalendar,readRecoveryCalendar} from './connectCalendar';

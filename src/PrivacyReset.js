@@ -1,5 +1,6 @@
+import {AppAlert as Alert} from './NurseKaalAlert';
 import React, {useRef, useState} from 'react';
-import {Alert, NativeModules, StyleSheet, Text, TextInput, TouchableOpacity, View} from 'react-native';
+import {NativeModules, StyleSheet, Text, TextInput, TouchableOpacity, View} from 'react-native';
 
 export default function PrivacyReset() {
   const [confirmation, setConfirmation] = useState('');
@@ -43,11 +44,11 @@ export default function PrivacyReset() {
   );
 }
 const S = StyleSheet.create({
-  root: {gap: 12}, title: {fontSize: 17, fontWeight: '800', color: '#132E38'},
-  body: {fontSize: 13, lineHeight: 21, color: '#647985'},
+  root: {gap: 12}, title: {fontSize: 16, fontWeight: '700', color: '#173B3B', lineHeight: 22},
+  body: {fontSize: 13, lineHeight: 19, color: '#4D6765'},
   warning: {fontSize: 13, lineHeight: 20, color: '#946018', backgroundColor: '#FFF1D9', borderRadius: 12, padding: 12},
-  label: {fontSize: 13, fontWeight: '700', color: '#132E38'},
-  input: {borderWidth: 1, borderColor: '#C6D8DC', borderRadius: 12, minHeight: 48, paddingHorizontal: 12, color: '#132E38'},
-  button: {backgroundColor: '#FDECEE', borderColor: '#F4CDD4', borderWidth: 1, borderRadius: 14, padding: 14, alignItems: 'center'},
+  label: {fontSize: 14, fontWeight: '700', color: '#173B3B'},
+  input: {borderWidth: 1, borderColor: '#B9CEC5', borderRadius: 13, minHeight: 48, paddingHorizontal: 12, color: '#173B3B', backgroundColor: '#F4F8F6', fontSize: 15},
+  button: {backgroundColor: '#FDECEE', borderColor: '#F4CDD4', borderWidth: 0, borderRadius: 14, padding: 14, alignItems: 'center', minHeight: 48},
   disabled: {opacity: 0.45}, buttonText: {fontWeight: '800', color: '#B42336'},
 });

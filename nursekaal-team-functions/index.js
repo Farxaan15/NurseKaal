@@ -3,7 +3,7 @@ const {initializeApp,getApps}=require('firebase-admin/app');
 const {getFirestore,FieldValue}=require('firebase-admin/firestore');
 const {getMessaging}=require('firebase-admin/messaging');
 const {createHash}=require('node:crypto');
-const {id,code,kind,dateOK,monthOK,slot,swapPlan}=require('./logic');
+const {id,code,kind,dateOK,monthOK,slot,swapPlan,eligible}=require('./logic');
 if(!getApps().length)initializeApp();
 const db=getFirestore();
 const member=u=>db.collection('nursekaalTeamMembers').doc(u);
@@ -16,6 +16,7 @@ const tokenRef=token=>db.collection('nursekaalTeamAlertTokens').doc(createHash('
 const fail=(m='Action unavailable.')=>{throw new HttpsError('failed-precondition',m);};
 const requireIt=(v,m)=>{if(!v)fail(m);};
 const text=(v,n)=>typeof v==='string'?Array.from(v.trim()).slice(0,n).join(''):'';
+const hasControlCharacters=value=>Array.from(value).some(ch=>{const n=ch.charCodeAt(0);return n<=31||n===127;});
 const safeId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v)&&!['__proto__','constructor','prototype'].includes(v);
 const key=v=>{requireIt(safeId(v),'Invalid selection.');return v;};
 const arr=(v)=>Array.isArray(v)?v:[];
@@ -33,7 +34,7 @@ function blocked(a,b,u,v){return edge(a,v)?.status==='blocked'||edge(b,u)?.statu
 function connected(a,b,u,v){return edge(a,v)?.status==='accepted'&&edge(b,u)?.status==='accepted'&&edge(a,v)?.generation===b.generation&&edge(b,u)?.generation===a.generation;}
 function putEdge(t,u,m,v,e){t.update(member(u),{contacts:{...m.contacts,[v]:e}});}
 async function readMonth(t,u,m){const c=await read(t,calendar(u));if(!c?.active)return null;const s=await read(t,calendar(u).collection('months').doc(m));return s?{codes:s.codes,revision:c.revision}:null;}
-async function allMonths(t,u){const c=await read(t,calendar(u));requireIt(c?.active,'Both calendars must be synchronized.');const q=await t.get(calendar(u).collection('months'));requireIt(q.size<=12,'Calendar limit exceeded.');const months={};q.forEach(s=>months[s.id]=s.data().codes);return {revision:c.revision,months};}
+async function allMonths(t,u){const c=await read(t,calendar(u));requireIt(c?.active,'Both calendars must be synchronized.');const q=await t.get(calendar(u).collection('months'));requireIt(q.size<=12,'Calendar limit exceeded.');const months={};q.forEach(s=>{months[s.id]=s.data().codes;});return {revision:c.revision,months};}
 async function relationship(t,u,v,a,b,g){if(blocked(a.m,b.m,u,v))return false;if(g){const x=await read(t,group(g));return !!(x?.members?.[u]?.generation===a.m.generation&&x.members[v]?.generation===b.m.generation&&x.members[v]?.share);}return connected(a.m,b.m,u,v)&&edge(b.m,u).share===true;}
 const hospitalKey=p=>typeof p?.hospital==='string'?p.hospital.trim().replace(/\s+/g,' ').toLowerCase():'';
 const sameHospital=(a,b)=>!!hospitalKey(a)&&hospitalKey(a)===hospitalKey(b)&&a.offsetMinutes===b.offsetMinutes;
@@ -67,7 +68,7 @@ exports.nursekaalTeam=onCall({region:'us-central1',timeoutSeconds:60,maxInstance
   // Authenticated, explicit hospital-only edit. Never replace the profile or its generation.
   if(op==='updateHospital'){
    const p=self.p;requireIt(p,'Create your private profile first.');
-   requireIt(typeof d.hospital==='string'&&d.hospital.length<=160&&!/[\x00-\x1f\x7f]/.test(d.hospital),'Enter a valid hospital name.');
+   requireIt(typeof d.hospital==='string'&&d.hospital.length<=160&&!hasControlCharacters(d.hospital),'Enter a valid hospital name.');
    requireIt(d.employeeId===p.employeeId&&d.rosterName===p.rosterName&&d.offsetMinutes===p.offsetMinutes,'Employee identity changed. Verify your profile.');
    requireIt(d.previousHospital===p.hospital,'Your profile changed on another device. Refresh first.');
    const hospital=d.hospital.trim();if(hospital===p.hospital)return {hospital};
@@ -89,12 +90,12 @@ exports.nursekaalTeam=onCall({region:'us-central1',timeoutSeconds:60,maxInstance
    const [contacts,groups,swaps]=await Promise.all([
     Promise.all(Object.entries(a.contacts||{}).map(async ([v,e])=>{const b=await person(t,v);return b.ok&&e.generation===b.m.generation&&edge(b.m,u)?.generation===a.generation?{...card(v,b.p),sameHospital:sameHospital(self.p,b.p),status:e.status,share:e.share===true,sharedWithMe:edge(b.m,u)?.share===true,canUnblock:e.blockedBy===u}:null;})).then(xs=>xs.filter(Boolean)),
     Promise.all(arr(a.groups).map(async g=>{const x=await read(t,group(g));if(x?.members?.[u]?.generation!==a.generation)return null;const posts=await visiblePosts(t,x,u,a),latest=posts[0];return {id:g,name:x.name,type:groupType(x),count:Object.keys(x.members).length,owner:x.owner===u,unread:posts.filter(p=>p.uid!==u&&!seenPost(x.members[u],p)).length,lastAt:latest?.at||0,createdAt:x.createdAt||0,lastPost:latest?.body||''};})).then(xs=>xs.filter(Boolean)),
-    Promise.all(arr(a.swaps).slice(0,40).map(async sid=>{const x=await read(t,swap(sid));if(!x||(x.a!==u&&x.b!==u))return null;const v=x.a===u?x.b:x.a,b=await person(t,v);return b.ok&&x.generations?.[u]===a.generation&&x.generations?.[v]===b.m.generation?{id:sid,a:x.a,b:x.b,dateA:x.dateA,dateB:x.dateB,codeA:x.codeA,codeB:x.codeB,status:x.status,approval:x.approval,other:b.p.rosterName}:null;})).then(xs=>xs.filter(Boolean)),
+    Promise.all(arr(a.swaps).slice(0,40).map(async sid=>{const x=await read(t,swap(sid));if(!x||(x.a!==u&&x.b!==u))return null;const v=x.a===u?x.b:x.a,b=await person(t,v);return b.ok&&x.generations?.[u]===a.generation&&x.generations?.[v]===b.m.generation?{id:sid,a:x.a,b:x.b,dateA:x.dateA,dateB:x.dateB,codeA:x.codeA,codeB:x.codeB,changes:x.changes||null,exchangeVersion:x.exchangeVersion||1,status:x.status,approval:x.approval,other:b.p.rosterName}:null;})).then(xs=>xs.filter(Boolean)),
    ]);
-   groups.sort((a,b)=>b.lastAt-a.lastAt||b.createdAt-a.createdAt||a.name.localeCompare(b.name));return {active:true,code:a.code,contacts,groups,swaps,events:arr(a.events),definitions:arr(a.definitions),standard:a.standard===true,push:!!a.token};
+   groups.sort((left,right)=>right.lastAt-left.lastAt||right.createdAt-left.createdAt||left.name.localeCompare(right.name));return {active:true,code:a.code,contacts,groups,swaps,events:arr(a.events),definitions:arr(a.definitions),standard:a.standard===true,push:!!a.token};
   }
   if(op==='setCode'){
-   const c=text(d.code,24).toUpperCase(),label=text(d.label,32);requireIt(c&&label&&!/[\x00-\x1f\x7f]/.test(c+label)&&['day','night','off','leave','training','unknown'].includes(d.kind),'Enter a code, label and duty type.');requireIt(kind(c)==='unknown'||kind(c)===d.kind,'Built-in duty types cannot be changed here.');const defs=arr(a.definitions).filter(z=>z.code!==c);cap(defs,40);t.update(member(u),{definitions:[...defs,{code:c,label,kind:d.kind}]});return {};
+   const c=text(d.code,24).toUpperCase(),label=text(d.label,32);requireIt(c&&label&&!hasControlCharacters(c+label)&&['day','night','off','leave','training','unknown'].includes(d.kind),'Enter a code, label and duty type.');requireIt(kind(c)==='unknown'||kind(c)===d.kind,'Built-in duty types cannot be changed here.');const defs=arr(a.definitions).filter(z=>z.code!==c);cap(defs,40);t.update(member(u),{definitions:[...defs,{code:c,label,kind:d.kind}]});return {};
   }
   if(op==='removeCode'){t.update(member(u),{definitions:arr(a.definitions).filter(z=>z.code!==d.code)});return {};}
   if(op==='standard'){t.update(member(u),{standard:d.enabled===true});return {};}
@@ -115,8 +116,27 @@ exports.nursekaalTeam=onCall({region:'us-central1',timeoutSeconds:60,maxInstance
   if(op==='myStats'){
    requireIt(monthOK(d.month),'Invalid month.');const own=await readMonth(t,u,d.month);const totals={day:0,night:0,off:0,leave:0,training:0,unknown:0};for(const c of own?.codes||[])if(c)totals[duty(a,c)]++;return {totals,confirmed:Object.values(totals).reduce((x,y)=>x+y,0)};
   }
+  if(op==='exchangeOptions'){
+   const v=key(d.uid),g=d.group?key(d.group):null;
+   requireIt(v!==u&&monthOK(d.ownMonth)&&monthOK(d.otherMonth),'Choose valid months.');
+   const b=await active(t,v);
+   requireIt(await swapAccess(t,u,v,self,b,g),'Both nurses must share calendars in the same hospital and time zone.');
+   requireIt(a.standard===true,'Confirm your standard duties in Team preferences.');
+   requireIt(b.m.standard===true,'Ask your colleague to confirm standard duties in Team preferences.');
+   const [aa,bb]=await Promise.all([allMonths(t,u),allMonths(t,v)]);
+   const now=Date.now(), future=d1=>dateOK(d1)&&Date.parse(d1+'T00:00:00Z')>=now+86400000;
+   const dates=(m,month)=>Array.from({length:31},(_,i)=>month+'-'+String(i+1).padStart(2,'0')).filter(dt=>future(dt)&&eligible(slot(m,dt)));
+   const own=dates(aa.months,d.ownMonth),other=dates(bb.months,d.otherMonth);
+   if(d.fixedDate)requireIt(dateOK(d.fixedDate)&&d.fixedDate.slice(0,7)===d.otherMonth,'Choose a valid offered date.');
+   const pairs=[],reasons={oppositeOff:0,adjacent:0,other:0};
+   for(const dateA of own){const choices=[];for(const dateB of other){if(d.fixedDate&&dateB!==d.fixedDate)continue;
+    try{const plan=swapPlan(aa.months,bb.months,dateA,dateB,now);choices.push({date:dateB,code:plan.y,changes:plan.changes});}
+    catch(e){const msg=String(e.message||'');if(msg.startsWith('Both'))reasons.oppositeOff++;else if(msg.startsWith('Adjacent'))reasons.adjacent++;else reasons.other++;}
+   }if(choices.length)pairs.push({date:dateA,code:slot(aa.months,dateA),choices});}
+   return {pairs,ownCount:own.length,otherCount:other.length,reasons,revisionA:aa.revision,revisionB:bb.revision};
+  }
   if(op==='findSwap'){
-   requireIt(dateOK(d.date)&&monthOK(d.month),'Choose a duty date and a month.');requireIt(a.standard===true,'Confirm your standard duties first.');const own=await allMonths(t,u);requireIt(['day','night'].includes(kind(slot(own.months,d.date))),'Choose your confirmed working duty.');const results=[];
+   requireIt(dateOK(d.date)&&monthOK(d.month),'Choose a duty date and a month.');requireIt(a.standard===true,'Confirm your standard duties first.');const own=await allMonths(t,u);requireIt(eligible(slot(own.months,d.date)),'Choose a confirmed duty or OFF day.');const results=[];
    for(const [v,e] of Object.entries(a.contacts||{})){
     if(e.status!=='accepted'||!e.share)continue;const b=await person(t,v);if(!b.ok||e.generation!==b.m.generation||edge(b.m,u)?.generation!==a.generation||!connected(a,b.m,u,v)||!edge(b.m,u).share||!b.m.standard||!sameHospital(self.p,b.p))continue;
     const root=await read(t,calendar(v));if(!root?.active)continue;const other=await allMonths(t,v);const candidates=[];
@@ -150,13 +170,13 @@ exports.nursekaalTeam=onCall({region:'us-central1',timeoutSeconds:60,maxInstance
     const v=op==='groupLeave'?u:key(d.uid);requireIt(v===u||own,'Only the owner can remove members.');requireIt(x.members[v],'Member unavailable.');requireIt(v!==x.owner||Object.keys(x.members).length===1,'Remove other members before closing your group.');const b=v===u?self:await person(t,v);const members={...x.members};delete members[v];if(b.m)t.update(member(v),{groups:arr(b.m.groups).filter(z=>z!==g)});if(!Object.keys(members).length){t.delete(group(g));t.delete(invite(x.code));}else {const c=code();t.delete(invite(x.code));t.create(invite(c),{group:g});t.update(group(g),{code:c,members,posts:arr(x.posts).filter(z=>z.uid!==v),offers:arr(x.offers).filter(z=>z.uid!==v)});}return {};
    }
    if(op==='groupPost'){requireIt(own,'Only the group owner can post announcements.');const body=text(d.body,300);requireIt(body.length>0,'Enter an announcement.');const recipients=[];for(const [v,e] of Object.entries(x.members)){if(v===u)continue;const b=await person(t,v);if(b.ok&&e.generation===b.m.generation&&!blocked(a,b.m,u,v))recipients.push([v,b.m]);}t.update(group(g),{posts:[{id:id(),uid:u,body,at:Date.now()},...arr(x.posts)].slice(0,20)});for(const [v,m] of recipients)event(t,v,m,'New group announcement');return {};}
-   if(op==='offerPost'){requireIt(groupType(x)==='hospital'&&!!hospitalKey(self.p)&&hospitalKey(self.p)===await groupHospital(t,x),'Only hospital team members can offer duties.');requireIt(dateOK(d.date)&&Date.parse(d.date)>Date.now(),'Choose a future date.');requireIt(x.members[u].share,'Share your calendar with this group first.');const m=await readMonth(t,u,d.date.slice(0,7)),c=m?.codes[Number(d.date.slice(8))-1];requireIt(['day','night'].includes(kind(c)),'Choose a confirmed working duty.');cap(arr(x.offers),30);requireIt(!x.offers.some(z=>z.uid===u&&z.date===d.date),'Offer already posted.');t.update(group(g),{offers:[{id:id(),uid:u,date:d.date,code:c},...arr(x.offers)]});return {};}
+   if(op==='offerPost'){requireIt(groupType(x)==='hospital'&&!!hospitalKey(self.p)&&hospitalKey(self.p)===await groupHospital(t,x),'Only hospital team members can offer duties.');requireIt(dateOK(d.date)&&Date.parse(d.date+'T00:00:00Z')>=Date.now()+86400000,'Choose a date at least 24 hours away.');requireIt(x.members[u].share,'Share your calendar with this group first.');requireIt(a.standard===true,'Confirm your standard duties in Team preferences.');const m=await readMonth(t,u,d.date.slice(0,7)),c=m?.codes[Number(d.date.slice(8))-1];requireIt(eligible(c),'Choose a confirmed duty or OFF day.');cap(arr(x.offers),30);requireIt(!x.offers.some(z=>z.uid===u&&z.date===d.date),'Offer already posted.');t.update(group(g),{offers:[{id:id(),uid:u,date:d.date,code:c},...arr(x.offers)]});return {};}
    if(op==='offerClose'){t.update(group(g),{offers:arr(x.offers).filter(z=>!(z.id===d.id&&(z.uid===u||own)))});return {};}
    fail();
   }
   if(op==='swapRequest'){
    const v=key(d.uid);requireIt(v!==u,'Choose a colleague.');const b=await active(t,v);const g=d.group?key(d.group):null;requireIt(await swapAccess(t,u,v,self,b,g),'Both nurses must share calendars and belong to the same hospital and time zone.');requireIt(a.standard===true&&b.m.standard===true,'Both nurses must confirm the standard 12-hour duty pattern in Team preferences.');requireIt(sameHospital(self.p,b.p),'Both nurses must use the same hospital and time zone.');
-   const aa=await allMonths(t,u),bb=await allMonths(t,v);const plan=swapPlan(aa.months,bb.months,d.dateA,d.dateB);cap(arr(a.swaps),40);cap(arr(b.m.swaps),40);const h1=await t.get(db.collection('nursekaalTeamSwaps').where('a','==',u).limit(80));const h2=await t.get(db.collection('nursekaalTeamSwaps').where('b','==',u).limit(80));const h3=await t.get(db.collection('nursekaalTeamSwaps').where('a','==',v).limit(80));const h4=await t.get(db.collection('nursekaalTeamSwaps').where('b','==',v).limit(80));requireIt(h1.size+h2.size<80&&h3.size+h4.size<80,'Exchange history limit reached.');const s=id();t.create(swap(s),{a:u,b:v,group:g,dateA:d.dateA,dateB:d.dateB,codeA:plan.x,codeB:plan.y,offA:plan.p,offB:plan.q,revisionA:aa.revision,revisionB:bb.revision,status:'pending',approval:{},generations:{[u]:a.generation,[v]:b.m.generation},at:Date.now()});t.update(member(u),{swaps:[s,...arr(a.swaps)]});t.update(member(v),{swaps:[s,...arr(b.m.swaps)]});event(t,v,b.m,'New shift exchange request');return {};
+   const aa=await allMonths(t,u),bb=await allMonths(t,v);const plan=swapPlan(aa.months,bb.months,d.dateA,d.dateB);requireIt(plan.legacy||d.exchangeVersion===2,'Update NurseKaal to use flexible exchanges.');if(d.exchangeVersion===2)requireIt(d.revisionA===aa.revision&&d.revisionB===bb.revision,'A calendar changed. Refresh eligible dates and review again.');cap(arr(a.swaps),40);cap(arr(b.m.swaps),40);const h1=await t.get(db.collection('nursekaalTeamSwaps').where('a','==',u).limit(80));const h2=await t.get(db.collection('nursekaalTeamSwaps').where('b','==',u).limit(80));const h3=await t.get(db.collection('nursekaalTeamSwaps').where('a','==',v).limit(80));const h4=await t.get(db.collection('nursekaalTeamSwaps').where('b','==',v).limit(80));requireIt(h1.size+h2.size<80&&h3.size+h4.size<80,'Exchange history limit reached.');const s=id();t.create(swap(s),{a:u,b:v,group:g,dateA:d.dateA,dateB:d.dateB,codeA:plan.x,codeB:plan.y,offA:plan.p,offB:plan.q,changes:plan.changes,exchangeVersion:plan.legacy?1:2,revisionA:aa.revision,revisionB:bb.revision,status:'pending',approval:{},generations:{[u]:a.generation,[v]:b.m.generation},at:Date.now()});t.update(member(u),{swaps:[s,...arr(a.swaps)]});t.update(member(v),{swaps:[s,...arr(b.m.swaps)]});event(t,v,b.m,'New shift exchange request');return {};
   }
   if(['swapAccept','swapDecline','swapCancel','swapApprove','swapArchive'].includes(op)){
    const s=key(d.id),x=await read(t,swap(s));requireIt(x&&(x.a===u||x.b===u)&&x.generations[u]===a.generation,'Exchange unavailable.');const v=x.a===u?x.b:x.a,b=await active(t,v);requireIt(x.generations[v]===b.m.generation,'Exchange expired.');
@@ -164,6 +184,7 @@ exports.nursekaalTeam=onCall({region:'us-central1',timeoutSeconds:60,maxInstance
    requireIt(['pending','accepted'].includes(x.status),'Exchange already closed.');
    if(op==='swapDecline'||op==='swapCancel'){requireIt(op==='swapCancel'||x.b===u,'Only the recipient can decline.');t.update(swap(s),{status:op==='swapCancel'?'cancelled':'declined'});event(t,v,b.m,'Shift exchange closed');return {};}
    requireIt(await swapAccess(t,u,v,self,b,x.group||null),'Both calendars must still be shared and hospital eligibility must match.');
+   if(['swapAccept','swapApprove'].includes(op)&&x.exchangeVersion===2)requireIt(d.exchangeVersion===2,'Update NurseKaal to review this flexible exchange.');
    if(op==='swapAccept'){requireIt(x.b===u&&x.status==='pending','Request is not awaiting your acceptance.');t.update(swap(s),{status:'accepted'});event(t,v,b.m,'Shift exchange accepted — approval needed');return {};}
    requireIt(a.standard===true&&b.m.standard===true,'Both nurses must still confirm the standard duty pattern.');requireIt(x.status==='accepted'&&d.confirmed===true,'Confirm external hospital approval first.');const approval={...x.approval,[u]:true};
    if(!approval[x.a]||!approval[x.b]){t.update(swap(s),{approval});event(t,v,b.m,'Approval confirmation requested');return {};}

@@ -1,5 +1,6 @@
+import {AppAlert as Alert} from './NurseKaalAlert';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {ActivityIndicator, Alert, AppState, NativeModules, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
+import {ActivityIndicator, AppState, NativeModules, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
 import {CheckCircle, AlertCircle, Info} from 'lucide-react-native';
 
 function Action({title,onPress,disabled}) {
@@ -107,8 +108,8 @@ useEffect(() => {
 }
 const S=StyleSheet.create({
   container:{gap:10},row:{flexDirection:'row',alignItems:'center',gap:9,paddingVertical:6},copy:{flex:1,gap:2},
-  label:{fontSize:13,fontWeight:'700',color:'#132E38'},value:{fontSize:12,lineHeight:18,color:'#647985'},
-  summary:{padding:12,borderRadius:13,backgroundColor:'#E4F5F0',gap:5},heading:{fontSize:15,fontWeight:'800',color:'#065F58'},
-  button:{borderWidth:1,borderColor:'#B9D8D0',borderRadius:12,padding:12,alignItems:'center'},
-  link:{paddingVertical:10,paddingHorizontal:4},buttonText:{fontSize:13,fontWeight:'700',color:'#087F75'},warning:{fontSize:13,lineHeight:19,color:'#946018'},
+  label:{fontSize:14,fontWeight:'700',color:'#173B3B'},value:{fontSize:13,lineHeight:19,color:'#4D6765'},
+  summary:{padding:12,borderRadius:13,backgroundColor:'#DDEFE8',gap:5},heading:{fontSize:15,fontWeight:'800',color:'#065F58'},
+  button:{borderWidth:0,borderColor:'#B9D8D0',borderRadius:12,padding:12,alignItems:'center', backgroundColor: '#DDEFE8', minHeight: 48},
+  link:{paddingVertical:10,paddingHorizontal:4},buttonText:{fontSize:14,fontWeight:'700',color:'#087F75'},warning:{fontSize:13,lineHeight:19,color:'#946018'},
 });

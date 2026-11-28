@@ -1,5 +1,6 @@
 const assert=require('node:assert/strict');const {classify,timing,upcoming,extractMonthly,daysInMonth}=require('../src/engine');
-assert.equal(classify('???').kind,'unknown');assert.equal(classify('/').kind,'unknown');assert.equal(classify('AL').kind,'leave');assert.equal(daysInMonth(2028,2),29);
+assert.equal(classify('???').kind,'unknown');assert.equal(classify('/').kind,'off');
+assert.equal(timing('2026-12-01',classify('/')),null);assert.equal(classify('AL').kind,'leave');assert.equal(daysInMonth(2028,2),29);
 assert.equal(new Date(timing('2026-12-01',classify('D')).alarm).toISOString(),'2026-12-01T02:30:00.000Z');
 assert.equal(new Date(timing('2026-12-01',classify('N')).alarm).toISOString(),'2026-12-01T14:30:00.000Z');
 assert.equal(timing('2026-12-01',classify('OFF')),null);

@@ -1,3 +1,9 @@
+import ManualMonthEntry from './src/ManualMonthEntry';
+import CalendarColorSettings from './src/CalendarColorSettings';
+const {createManualMonth,manualChanges}=require('./src/manualMonth');
+const {applyColor,contrast}=require('./src/calendarColors');
+import {NurseKaalAlertHost} from './src/NurseKaalAlert';
+import {AppAlert as Alert} from './src/NurseKaalAlert';
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import {recognizeDocument} from './src/nativeExtraction';
 
@@ -27,20 +33,7 @@ import {
   LockKeyhole,
 } from 'lucide-react-native';
 
-import {
-  ScrollView,
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
-  Alert,
-  NativeModules,
-  AppState,
-  BackHandler,
-  ActivityIndicator,
-  StatusBar,
-} from 'react-native';
+import {ScrollView, View, Text, TextInput, TouchableOpacity, StyleSheet, NativeModules, AppState, BackHandler, ActivityIndicator, StatusBar} from 'react-native';
 
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -105,24 +98,24 @@ const C = {
   // Brand
   primary: '#087F75',
   primaryDark: '#065F58',
-  primaryLight: '#E4F5F0',
+  primaryLight: '#DDEFE8',
   accent: '#53C7AE',
 
   // Application surfaces
-  background: '#F5F7FA',
-  card: '#FFFFFF',
-  surface: '#EDF3F5',
-  dark: '#103E45',
+  background: '#EDF4F1',
+  card: '#FCFEFD',
+  surface: '#E4EFEB',
+  dark: '#124B48',
 
   // Typography
-  text: '#132E38',
-  muted: '#647985',
-  subtle: '#94A3B8',
+  text: '#173B3B',
+  muted: '#4D6765',
+  subtle: '#5B7470',
   white: '#FFFFFF',
 
   // Borders
-  border: '#E1E8ED',
-  borderStrong: '#C6D8DC',
+  border: '#D5E4DE',
+  borderStrong: '#B9CEC5',
 
   // Shift categories
   day: '#CFEFF2',
@@ -285,7 +278,7 @@ function shiftColor(code, customCodes) {
 
 
 
-function calendarVisual(raw, customCodes) {
+function defaultCalendarVisual(raw, customCodes) {
   const code = normalizeCode(raw);
 
   const make = (kind, label, bg, Icon, fg = '#FFFFFF') => ({
@@ -400,6 +393,18 @@ function calendarVisual(raw, customCodes) {
 
 
 
+function calendarVisual(raw, customCodes, colors) {
+  return applyColor(defaultCalendarVisual(raw, customCodes), normalizeCode(raw), colors);
+}
+
+function reviewCellVisual(raw, customCodes, colors) {
+  const original=defaultCalendarVisual(raw, customCodes);
+  const updated=calendarVisual(raw,customCodes,colors);
+  return updated===original || updated.bg===original.bg && updated.fg===original.fg
+    ? {bg:shiftColor(raw,customCodes),fg:C.text}
+    : {bg:updated.bg,fg:contrast(updated.bg)};
+}
+
 function formatDate(value) {
   if (!validDate(value)) {
     return value || '';
@@ -513,7 +518,7 @@ function Stat({ label, value, color = C.primary }) {
 // MAIN APPLICATION
 // --------------------------------------------------
 
-export default function App() {
+function App() {
   const [data, setData] = useState(initial);
 
   const [ready, setReady] = useState(false);
@@ -1459,6 +1464,16 @@ async function processFiles(sourceFiles = queued, manualOnly = false) {
       return;
     }
 
+    if (pending.manualEntry) {
+      const records=manualChanges(pending);
+      if (!records.length) {Alert.alert('No shifts to save','Choose and enter at least one shift.');return;}
+      const snapshot={...pending,records};
+      Alert.alert('Save selected shifts?',records.length+' selected dates will be updated. Other dates stay unchanged.',[
+        {text:'Keep reviewing',style:'cancel'},
+        {text:'Save shifts',onPress:()=>applyImport(snapshot)},
+      ]);
+      return;
+    }
     const records = pending.records;
 
     if (!records.length) {
@@ -1632,7 +1647,7 @@ async function processFiles(sourceFiles = queued, manualOnly = false) {
       // A monthly import must cover the
       // selected month's dates exactly.
 
-      if (reviewedImport.type === 'monthly') {
+      if (reviewedImport.type === 'monthly' && !reviewedImport.manualEntry) {
         const expected = daysInMonth(reviewedImport.year, reviewedImport.month);
 
         if (seen.size !== expected) {
@@ -1655,7 +1670,7 @@ async function processFiles(sourceFiles = queued, manualOnly = false) {
           {
             id: String(Date.now()),
 
-            name: reviewedImport.files.map(file => file.name).join(', '),
+            name: reviewedImport.manualEntry ? 'Manual schedule' : reviewedImport.files.map(file => file.name).join(', '),
 
             type: reviewedImport.type,
 
@@ -1934,7 +1949,10 @@ const countdownText =
         <Text style={S.muted}>Your working life, organized.</Text>
 
         <View style={S.hero}>
-          <Text style={S.heroLabel}>NEXT CONFIRMED SHIFT</Text>
+          <View style={S.homeHeroTop}>
+            <Text style={S.heroLabel}>NEXT CONFIRMED SHIFT</Text>
+            <View style={S.homeHeroIcon}><Clock size={21} color={C.white}/></View>
+          </View>
 
           <Text style={S.heroTitle}>
             {next
@@ -1963,10 +1981,12 @@ const countdownText =
           )}
         </View>
 
-        <Card>
-          <Text style={S.title}>Today's schedule</Text>
-
-          <Text style={S.big}>
+        <Card style={S.homeCard}>
+          <View style={S.homeCardHeader}>
+            <View style={S.homeCardIcon}><CalendarDays size={20} color={C.primary}/></View>
+            <Text style={S.homeCardTitle}>Today's schedule</Text>
+          </View>
+          <Text style={S.homeCardValue}>
             {todayShift ? displayCode(todayShift.code) : 'Not imported'}
           </Text>
 
@@ -1975,10 +1995,12 @@ const countdownText =
           </Text>
         </Card>
 
-        <Card>
-          <Text style={S.title}>Wake-up plan</Text>
-
-          <Text style={S.big}>
+        <Card style={S.homeCard}>
+          <View style={S.homeCardHeader}>
+            <View style={S.homeCardIcon}><AlarmClock size={20} color={C.primary}/></View>
+            <Text style={S.homeCardTitle}>Wake-up plan</Text>
+          </View>
+          <Text style={S.homeCardValue}>
             {next ? formatTime(next.alarm) : 'Not calculated'}
           </Text>
 
@@ -1993,13 +2015,15 @@ const countdownText =
           </Text>
         </Card>
 
-        <Button title="Import a roster" onPress={() => navigate('Import')} />
+        <View style={S.homeActions}>
+          <Button title="Import a roster" onPress={() => navigate('Import')} />
 
         <Button
           secondary
           title="Open calendar"
           onPress={() => navigate('Calendar')}
         />
+        </View>
       </>
     );
   }
@@ -2054,11 +2078,11 @@ function renderCalendar() {
     offCount;
 
   const nextVisual = next
-    ? calendarVisual(next.code, profile.codes)
+    ? calendarVisual(next.code, profile.codes, profile.calendarColors)
     : null;
 
   const selectedVisual = selected
-    ? calendarVisual(draft.code, profile.codes)
+    ? calendarVisual(draft.code, profile.codes, profile.calendarColors)
     : null;
 
   const selectedDefinition = selected
@@ -2196,6 +2220,7 @@ function renderCalendar() {
           const visual = calendarVisual(
             item.code,
             profile.codes,
+                profile.calendarColors,
           );
 
           const Icon = visual.Icon;
@@ -2352,6 +2377,7 @@ function renderCalendar() {
               const visual = calendarVisual(
                 shift?.code,
                 profile.codes,
+                profile.calendarColors,
               );
 
               const Icon = visual.Icon;
@@ -2467,6 +2493,7 @@ function renderCalendar() {
             const visual = calendarVisual(
               code,
               profile.codes,
+                profile.calendarColors,
             );
 
             return (
@@ -2657,6 +2684,7 @@ function renderCalendar() {
               const visual = calendarVisual(
                 code,
                 profile.codes,
+                profile.calendarColors,
               );
 
               const active =
@@ -2811,7 +2839,7 @@ function renderCalendar() {
 
     return (
       <>
-        <Text style={S.heading}>Review your roster</Text>
+        <Text style={S.heading}>{pending.manualEntry?'Add or edit shifts':'Review your roster'}</Text>
 
         <Card>
           <Text style={S.title}>
@@ -2834,7 +2862,7 @@ function renderCalendar() {
             {pending.identity === 'id_and_name'
               ? 'Employee ID and name matched'
               : pending.identity === 'manual'
-              ? 'Confirm employee and roster manually'
+              ? (pending.manualEntry?'Manual schedule entry':'Confirm employee and roster manually')
               : 'Verify detected identity'}
           </Text>
 
@@ -2852,7 +2880,7 @@ function renderCalendar() {
           />
 
           <Stat
-            label="Missing"
+            label={pending.manualEntry?"Unassigned":"Missing"}
             value={missingRecords.length}
             color={missingRecords.length ? C.warningText : C.success}
           />
@@ -2870,11 +2898,11 @@ function renderCalendar() {
             <Text style={S.warningText}>Partial roster recovered. Check every shift against the original.</Text>
           </View>
         )}
-        {monthlyReview && missingRecords.length > 0 && missingRecords.length < reviewRecords.length && (
+        {!pending.manualEntry && monthlyReview && missingRecords.length > 0 && missingRecords.length < reviewRecords.length && (
           <Button secondary title="Mark remaining as OFF" onPress={markMissingAsOff} disabled={busy || saving} />
         )}
 
-        {missingRecords.length > 0 && (
+        {!pending.manualEntry && missingRecords.length > 0 && (
           <View style={S.warningCard}>
             <Text style={S.warningText}>
               {missingRecords.length} shift codes need correction. Tap an amber
@@ -2944,7 +2972,7 @@ function renderCalendar() {
                     style={[
                       S.cell,
                       {
-                        backgroundColor: shiftColor(record.code, profile.codes),
+                        backgroundColor: reviewCellVisual(record.code, profile.codes, profile.calendarColors).bg,
 
                         borderColor:
                           reviewDate === date
@@ -2956,9 +2984,9 @@ function renderCalendar() {
                       reviewDate === date ? S.selectedCell : S.normalCell,
                     ]}
                   >
-                    <Text style={S.day}>{Number(date.slice(-2))}</Text>
+                    <Text style={[S.day,{color:reviewCellVisual(record.code,profile.codes,profile.calendarColors).fg}]}>{Number(date.slice(-2))}</Text>
 
-                    <Text style={S.code} numberOfLines={1}>
+                    <Text style={[S.code,{color:reviewCellVisual(record.code,profile.codes,profile.calendarColors).fg}]} numberOfLines={1}>
                       {displayCode(record.code)}
                     </Text>
                   </TouchableOpacity>
@@ -2968,8 +2996,7 @@ function renderCalendar() {
           </View>
 
           <Text style={S.muted}>
-            Amber cells require a shift code. Other cells also need comparison
-            with the source.
+            {pending.manualEntry?'Tap dates to add or edit shifts. Unassigned dates may stay blank.':'Amber cells require a shift code. Other cells also need comparison with the source.'}
           </Text>
         </Card>
 
@@ -3026,22 +3053,21 @@ function renderCalendar() {
           <Text style={S.title}>Final verification</Text>
 
           <Text style={S.muted}>
-            Compare the complete calendar with your original roster. You can
-            confirm all dates together instead of reviewing 31 separate cards.
+            {pending.manualEntry?'Only dates you edited and gave a shift code will be saved. Other dates remain unchanged.':'Compare the complete calendar with your original roster. You can confirm all dates together.'}
           </Text>
 
           <Button
-            title={saving ? 'Saving schedule...' : 'Verify and save schedule'}
+            title={saving ? 'Saving schedule...' : pending.manualEntry?'Save selected shifts':'Verify and save schedule'}
             disabled={saving || busy}
             onPress={confirmImport}
           />
 
-          <Button
+          {!pending.manualEntry && <Button
             secondary
             title="Extract again"
             disabled={busy || saving}
             onPress={() => processFiles(pending.files)}
-          />
+          />}
 
           <Button
             secondary
@@ -3074,6 +3100,19 @@ function renderCalendar() {
   // ------------------------------------------------
   // IMPORT SCREEN
   // ------------------------------------------------
+
+  // Mission 12.1: manual calendar entry
+  function openManualMonth(year, monthNumber) {
+    if (busy || saving || pending || importLock.current) return;
+    if (!profileComplete) {openProfile();return;}
+    try {
+      const draftMonth=createManualMonth(year,monthNumber,profile,data.shifts);
+      setPending(draftMonth);
+      setReviewDate(draftMonth.records.find(r=>!r.code)?.date || draftMonth.records[0].date);
+      setReviewFilter('all');
+      scrollRef.current?.scrollTo({y:0,animated:false});
+    } catch(e) {Alert.alert('Unable to open month',e.message||String(e));}
+  }
 
   function renderImport() {
     if (pending) {
@@ -3113,6 +3152,8 @@ function renderCalendar() {
           disabled={busy}
           onPress={() => importFiles()}
         />
+
+        <ManualMonthEntry initialYear={importYear} initialMonth={importMonth} busy={busy||saving} onStart={openManualMonth}/>
 
         {queued.length > 0 && (
           <Card>
@@ -3338,6 +3379,9 @@ function renderCalendar() {
       <>
         <Text style={S.heading}>Settings</Text>
         <Text style={S.muted}>Tap a section to manage your preferences.</Text>
+        <SettingsSection title="Calendar colors" subtitle="Personalize duties and shift codes" icon={CalendarDays}>
+          <CalendarColorSettings colors={profile.calendarColors||{}} codes={[...new Set([...QUICK_CODES,...Object.keys(profile.codes||{}),...Object.values(data.shifts).map(r=>normalizeCode(r.code)).filter(Boolean)])]} onSave={colors=>editProfile('calendarColors',colors)} />
+        </SettingsSection>
         <SettingsSection title="Alarm health" subtitle="Check permissions and alarm readiness" icon={ShieldCheck}>
           <AlarmHealth enabled={profile.autoRosterAlarms === true} roster={rosterAlarms} onTest={handleTestAlarm} />
         </SettingsSection>
@@ -3923,7 +3967,7 @@ function renderCalendar() {
         {tab === 'Import' && renderImport()}
 
         {tab === 'Files' && renderFiles()}
-        {tab === 'Team' && <ConnectHome key={account?.uid || 'signed-out'} account={account} authReady={authReady} profile={profile} rosterStorageLoaded={rosterStorageLoaded} onOpenSettings={() => navigate('Settings')} calendarSync={cloudCalendar} teamBackRef={teamBackRef} onTeamNavigate={scrollTeamTop} />}
+        {tab === 'Team' && <ConnectHome key={account?.uid || 'signed-out'} account={account} authReady={authReady} profile={profile} rosterStorageLoaded={rosterStorageLoaded} onOpenSettings={() => navigate('Settings')} calendarSync={cloudCalendar} localShifts={data.shifts} teamBackRef={teamBackRef} onTeamNavigate={scrollTeamTop} />}
 
         {tab === 'Settings' && renderSettings()}
       </ScrollView>
@@ -4097,10 +4141,10 @@ const S = StyleSheet.create({
   },
 
   content: {
-    paddingHorizontal: 18,
-    paddingTop: 20,
-    paddingBottom: 40,
-    gap: 16,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 24,
+    gap: 12,
   },
 
   loading: {
@@ -4117,32 +4161,32 @@ const S = StyleSheet.create({
   // ==========================================
 
   header: {
-    backgroundColor: C.card,
-    paddingHorizontal: 22,
-    paddingTop: 17,
-    paddingBottom: 17,
+    backgroundColor: '#EDF4F1',
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    paddingBottom: 12,
 
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
 
-    borderBottomWidth: 1,
+    borderBottomWidth: 0,
     borderBottomColor: C.border,
   },
 
   brand: {
-    fontSize: 29,
-    fontWeight: '900',
-    letterSpacing: -1.3,
+    fontSize: 27,
+    fontWeight: '800',
+    letterSpacing: -0.9,
     color: C.primary,
   },
 
   tagline: {
-    fontSize: 8,
+    fontSize: 10,
     fontWeight: '700',
-    letterSpacing: 1.45,
+    letterSpacing: 0.7,
     color: C.muted,
-    marginTop: 3,
+    marginTop: 2,
   },
 
   localBadge: {
@@ -4151,13 +4195,13 @@ const S = StyleSheet.create({
 
     fontSize: 10,
     fontWeight: '800',
-    letterSpacing: 1.2,
+    letterSpacing: 0.6,
 
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 6,
 
     borderRadius: 24,
-    borderWidth: 1,
+    borderWidth: 0,
     borderColor: '#C9E8DE',
 
     overflow: 'hidden',
@@ -4168,41 +4212,41 @@ const S = StyleSheet.create({
   // ==========================================
 
   heading: {
-    fontSize: 29,
+    fontSize: 27,
     fontWeight: '800',
-    letterSpacing: -0.9,
-    lineHeight: 37,
+    letterSpacing: -0.6,
+    lineHeight: 34,
     color: C.text,
   },
 
   title: {
-    fontSize: 18,
-    fontWeight: '800',
+    fontSize: 17,
+    fontWeight: '700',
     letterSpacing: -0.35,
-    lineHeight: 25,
+    lineHeight: 24,
     color: C.text,
   },
 
   label: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
     letterSpacing: 0.15,
-    lineHeight: 20,
+    lineHeight: 21,
     color: C.text,
   },
 
   muted: {
-    fontSize: 13,
+    fontSize: 14,
     lineHeight: 21,
     fontWeight: '400',
     color: C.muted,
   },
 
   big: {
-    fontSize: 31,
-    fontWeight: '800',
+    fontSize: 26,
+    fontWeight: '700',
     letterSpacing: -0.9,
-    lineHeight: 40,
+    lineHeight: 34,
     color: C.primaryDark,
     fontVariant: ['tabular-nums'],
   },
@@ -4218,26 +4262,26 @@ const S = StyleSheet.create({
   card: {
     backgroundColor: C.card,
 
-    borderRadius: 24,
-    padding: 17,
-    gap: 13,
+    borderRadius: 20,
+    padding: 16,
+    gap: 10,
 
-    borderWidth: 1,
+    borderWidth: 0,
     borderColor: C.border,
 
-    elevation: 2,
+    elevation: 0,
 
     shadowColor: '#183F48',
     shadowOffset: {
       width: 0,
       height: 3,
     },
-    shadowOpacity: 0.05,
+    shadowOpacity: 0,
     shadowRadius: 10,
   },
 
   privacyCard: {
-    backgroundColor: '#E9F6F0',
+    backgroundColor: '#E3F1E9',
     borderColor: '#CDE8DB',
     elevation: 0,
   },
@@ -4249,10 +4293,10 @@ const S = StyleSheet.create({
     paddingVertical: 14,
 
     borderRadius: 16,
-    borderWidth: 1,
+    borderWidth: 0,
     borderColor: '#EED7AA',
 
-    borderLeftWidth: 4,
+    borderLeftWidth: 3,
     borderLeftColor: '#D6A64D',
   },
 
@@ -4268,21 +4312,21 @@ const S = StyleSheet.create({
   // ==========================================
 
   field: {
-    marginBottom: 7,
-    gap: 8,
+    marginBottom: 5,
+    gap: 6,
   },
 
   input: {
-    minHeight: 54,
+    minHeight: 50,
 
-    backgroundColor: '#F8FAFB',
+    backgroundColor: '#F4F8F6',
 
     borderWidth: 1,
-    borderColor: C.borderStrong,
-    borderRadius: 15,
+    borderColor: '#B9CEC5',
+    borderRadius: 13,
 
     paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingVertical: 11,
 
     color: C.text,
     fontSize: 15,
@@ -4296,36 +4340,36 @@ const S = StyleSheet.create({
   // ==========================================
 
   button: {
-    minHeight: 54,
+    minHeight: 48,
 
     backgroundColor: C.primary,
 
-    paddingHorizontal: 20,
-    paddingVertical: 15,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
 
-    borderRadius: 16,
+    borderRadius: 14,
 
     alignItems: 'center',
     justifyContent: 'center',
 
-    marginVertical: 3,
+    marginVertical: 1,
 
-    elevation: 2,
+    elevation: 0,
 
     shadowColor: C.primaryDark,
     shadowOffset: {
       width: 0,
       height: 3,
     },
-    shadowOpacity: 0.15,
+    shadowOpacity: 0,
     shadowRadius: 6,
   },
 
   buttonText: {
     color: C.white,
 
-    fontSize: 14,
-    fontWeight: '800',
+    fontSize: 15,
+    fontWeight: '700',
     letterSpacing: 0.15,
     lineHeight: 21,
 
@@ -4335,7 +4379,7 @@ const S = StyleSheet.create({
   buttonSecondary: {
     backgroundColor: C.primaryLight,
 
-    borderWidth: 1,
+    borderWidth: 0,
     borderColor: '#CDE7DF',
 
     elevation: 0,
@@ -4345,7 +4389,7 @@ const S = StyleSheet.create({
   buttonDanger: {
     backgroundColor: C.dangerLight,
 
-    borderWidth: 1,
+    borderWidth: 0,
     borderColor: '#F4CDD4',
 
     elevation: 0,
@@ -4365,58 +4409,58 @@ const S = StyleSheet.create({
   hero: {
     backgroundColor: C.dark,
 
-    paddingHorizontal: 23,
-    paddingVertical: 25,
+    paddingHorizontal: 20,
+    paddingVertical: 19,
 
-    borderRadius: 28,
-    gap: 13,
+    borderRadius: 23,
+    gap: 9,
 
-    borderWidth: 1,
+    borderWidth: 0,
     borderColor: '#24565C',
 
-    elevation: 5,
+    elevation: 0,
 
     shadowColor: '#103E45',
     shadowOffset: {
       width: 0,
       height: 7,
     },
-    shadowOpacity: 0.18,
+    shadowOpacity: 0,
     shadowRadius: 14,
   },
 
   heroLabel: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '800',
-    letterSpacing: 2.1,
+    letterSpacing: 1.4,
     color: '#A5DFD4',
     lineHeight: 16,
   },
 
   heroTitle: {
-    fontSize: 32,
+    fontSize: 29,
     fontWeight: '800',
     letterSpacing: -1.0,
-    lineHeight: 39,
+    lineHeight: 36,
     color: C.white,
   },
 
   heroText: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '500',
-    lineHeight: 22,
+    lineHeight: 21,
     color: '#C7DFDE',
   },
 
   countdown: {
     color: C.white,
 
-    fontSize: 35,
+    fontSize: 31,
     fontWeight: '800',
-    letterSpacing: -1.25,
-    lineHeight: 46,
+    letterSpacing: -0.8,
+    lineHeight: 40,
 
-    marginTop: 5,
+    marginTop: 0,
 
     fontVariant: ['tabular-nums'],
   },
@@ -4444,26 +4488,26 @@ const S = StyleSheet.create({
 
   stat: {
     flex: 1,
-    minHeight: 88,
+    minHeight: 72,
 
-    backgroundColor: '#EAF3F2',
+    backgroundColor: '#E4EFEB',
 
-    borderRadius: 18,
-    borderWidth: 1,
+    borderRadius: 15,
+    borderWidth: 0,
     borderColor: '#DCEAE7',
 
     paddingHorizontal: 12,
-    paddingVertical: 14,
+    paddingVertical: 10,
 
     justifyContent: 'center',
-    gap: 7,
+    gap: 4,
   },
 
   statValue: {
-    fontSize: 26,
+    fontSize: 24,
     fontWeight: '800',
     letterSpacing: -0.8,
-    lineHeight: 32,
+    lineHeight: 30,
 
     color: C.primaryDark,
     fontVariant: ['tabular-nums'],
@@ -4484,7 +4528,7 @@ const S = StyleSheet.create({
   weekday: {
     width: '14.2857%',
 
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '700',
     letterSpacing: 0.2,
 
@@ -4492,7 +4536,7 @@ const S = StyleSheet.create({
     textAlign: 'center',
 
     paddingTop: 6,
-    paddingBottom: 11,
+    paddingBottom: 8,
   },
 
   emptyCell: {
@@ -4509,12 +4553,12 @@ const S = StyleSheet.create({
     height: 58,
 
     borderWidth: 1,
-    borderRadius: 11,
+    borderRadius: 10,
 
     alignItems: 'center',
     justifyContent: 'center',
 
-    gap: 5,
+    gap: 4,
 
     paddingHorizontal: 1,
   },
@@ -4529,7 +4573,7 @@ const S = StyleSheet.create({
   },
 
   code: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '800',
     letterSpacing: 0.1,
     lineHeight: 13,
@@ -4567,10 +4611,10 @@ const S = StyleSheet.create({
     minWidth: 49,
     minHeight: 44,
 
-    backgroundColor: '#EDF4F3',
+    backgroundColor: '#E4EFEB',
 
-    borderRadius: 13,
-    borderWidth: 1,
+    borderRadius: 12,
+    borderWidth: 0,
     borderColor: '#DCEAE7',
 
     paddingHorizontal: 14,
@@ -4612,12 +4656,12 @@ const S = StyleSheet.create({
   monthButton: {
     width: '23%',
 
-    minHeight: 49,
+    minHeight: 46,
 
-    backgroundColor: '#EDF4F3',
+    backgroundColor: '#E4EFEB',
 
     borderRadius: 13,
-    borderWidth: 1,
+    borderWidth: 0,
     borderColor: '#DCEAE7',
 
     paddingVertical: 13,
@@ -4643,10 +4687,10 @@ const S = StyleSheet.create({
 
     backgroundColor: C.primaryLight,
 
-    borderWidth: 1,
+    borderWidth: 0,
     borderColor: '#CDE8DF',
 
-    borderRadius: 20,
+    borderRadius: 16,
 
     alignItems: 'center',
     justifyContent: 'center',
@@ -4661,43 +4705,43 @@ const S = StyleSheet.create({
   navigation: {
     flexDirection: 'row',
     paddingHorizontal: 8,
-    paddingTop: 10,
-    paddingBottom: 12,
-    backgroundColor: C.card,
+    paddingTop: 6,
+    paddingBottom: 7,
+    backgroundColor: '#FCFEFD',
     borderTopWidth: 1,
-    borderTopColor: C.border,
+    borderTopColor: '#D5E4DE',
 
-    elevation: 8,
+    elevation: 0,
     shadowColor: '#132E38',
     shadowOffset: {
       width: 0,
       height: -3,
     },
-    shadowOpacity: 0.05,
+    shadowOpacity: 0,
     shadowRadius: 10,
   },
 
   navItem: {
     flex: 1,
-    minHeight: 60,
+    minHeight: 56,
     marginHorizontal: 2,
-    paddingVertical: 8,
+    paddingVertical: 6,
     paddingHorizontal: 2,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 16,
-    gap: 6,
+    borderRadius: 14,
+    gap: 3,
   },
 
   navActive: {
-    backgroundColor: '#E3F3EE',
+    backgroundColor: '#DDEFE8',
   },
 
   navText: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '600',
     letterSpacing: 0.1,
-    lineHeight: 14,
+    lineHeight: 15,
     color: C.muted,
   },
 
@@ -4713,13 +4757,13 @@ const S = StyleSheet.create({
 // ==========================================
 
 calendarHero: {
-  backgroundColor: '#103E45',
-  borderRadius: 23,
-  padding: 19,
-  gap: 13,
-  borderWidth: 1,
+  backgroundColor: '#124B48',
+  borderRadius: 21,
+  padding: 17,
+  gap: 10,
+  borderWidth: 0,
   borderColor: '#285B60',
-  elevation: 3,
+  elevation: 0,
 },
 
 calendarHeroRow: {
@@ -4762,12 +4806,12 @@ calendarStatsGrid: {
 
 calendarStatCard: {
   width: '48.5%',
-  backgroundColor: '#FFFFFF',
-  borderRadius: 19,
-  borderWidth: 1,
+  backgroundColor: '#FCFEFD',
+  borderRadius: 16,
+  borderWidth: 0,
   borderColor: '#E1E8ED',
-  padding: 14,
-  gap: 12,
+  padding: 12,
+  gap: 8,
 },
 
 calendarStatHeader: {
@@ -4786,13 +4830,13 @@ calendarStatIcon: {
 
 calendarStatLabel: {
   flex: 1,
-  fontSize: 11,
+  fontSize: 12,
   fontWeight: '600',
-  color: '#647985',
+  color: '#4D6765',
 },
 
 calendarStatNumber: {
-  fontSize: 29,
+  fontSize: 27,
   fontWeight: '800',
   letterSpacing: -0.8,
   fontVariant: ['tabular-nums'],
@@ -4844,8 +4888,8 @@ calendarCoverageText: {
 },
 calendarHint: {
   color: C.muted,
-  fontSize: 11,
-  lineHeight: 17,
+  fontSize: 12,
+  lineHeight: 18,
   paddingHorizontal: 4,
 },
 calendarDetailHeader: {
@@ -4890,8 +4934,8 @@ calendarEditChipText: {
 },
 
 calendarCardPremium: {
-  padding: 8,
-  gap: 14,
+  padding: 9,
+  gap: 12,
 },
 
 calendarGridPremium: {
@@ -4923,7 +4967,7 @@ calendarBlank: {
 calendarCellPremium: {
   width: '100%',
   height: 62,
-  borderRadius: 8,
+  borderRadius: 9,
   borderWidth: 1,
   paddingTop: 5,
   paddingHorizontal: 3,
@@ -4992,9 +5036,9 @@ calendarLegend: {
   flexWrap: 'wrap',
   columnGap: 12,
   rowGap: 10,
-  paddingTop: 14,
+  paddingTop: 10,
   borderTopWidth: 1,
-  borderTopColor: '#DDE5EA',
+  borderTopColor: '#D5E4DE',
 },
 
 calendarLegendItem: {
@@ -5011,7 +5055,7 @@ calendarLegendDot: {
 },
 
 calendarLegendLabel: {
-  color: '#526674',
+  color: '#4D6765',
   fontSize: 12,
   fontWeight: '600',
 },
@@ -5072,8 +5116,8 @@ wakeAlarmIcon: {
 },
 
 wakeAlarmInfo: {
-  backgroundColor: '#EDF7F4',
-  borderWidth: 1,
+  backgroundColor: '#DDEFE8',
+  borderWidth: 0,
   borderColor: '#D4E8DF',
   borderRadius: 13,
   padding: 12,
@@ -5100,9 +5144,20 @@ wakeAlarmValue: {
 },
 
 wakeAlarmHint: {
-  fontSize: 11,
-  color: '#647985',
+  fontSize: 12,
+  color: '#4D6765',
   lineHeight: 18,
 },
 
+
+  homeHeroTop: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8},
+  homeHeroIcon: {width: 38, height: 38, borderRadius: 12, backgroundColor: '#25615D', alignItems: 'center', justifyContent: 'center'},
+  homeCard: {padding: 14, gap: 7},
+  homeCardHeader: {flexDirection: 'row', alignItems: 'center', gap: 10},
+  homeCardIcon: {width: 36, height: 36, borderRadius: 12, backgroundColor: '#DDEFE8', alignItems: 'center', justifyContent: 'center'},
+  homeCardTitle: {flex: 1, fontSize: 15, fontWeight: '700', color: '#173B3B'},
+  homeCardValue: {fontSize: 25, fontWeight: '800', lineHeight: 32, color: '#065F58', fontVariant: ['tabular-nums']},
+  homeActions: {gap: 7},
 });
+
+export default function NurseKaalRoot(){return <><App/><NurseKaalAlertHost/></>;}

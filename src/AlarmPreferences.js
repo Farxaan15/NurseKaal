@@ -1,15 +1,8 @@
+import {AppAlert as Alert} from './NurseKaalAlert';
 
 import React, {useEffect, useState} from 'react';
 
-import {
-  Alert,
-  NativeModules,
-  StyleSheet,
-  Switch,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import {NativeModules, StyleSheet, Switch, Text, TouchableOpacity, View} from 'react-native';
 
 import {
   AlarmClock,
