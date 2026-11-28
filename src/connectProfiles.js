@@ -1,5 +1,5 @@
 import {getAuth} from '@react-native-firebase/auth';
-import {doc, getFirestore, getDocFromServer, runTransaction, serverTimestamp} from '@react-native-firebase/firestore';
+import {collection, doc, getFirestore, getDocFromServer, getDocsFromServer, runTransaction, serverTimestamp} from '@react-native-firebase/firestore';
 const {makeConnectProfile} = require('./connectProfilePayload');
 
 export function assertConnectAccount(uid) {
@@ -31,10 +31,15 @@ export async function createConnectProfile(uid, profile) {
 }
 export async function removeConnectProfile(uid) {
   const ref = profileRef(uid);
+  const months = await getDocsFromServer(collection(getFirestore(), 'nursekaalConnectCalendars', uid, 'months'));
+  assertConnectAccount(uid);
+  if (!months.empty) throw Error('Delete your cloud calendar first in Team.');
   await runTransaction(getFirestore(), async tx => {
     assertConnectAccount(uid);
     const existing = await tx.get(ref);
+    const calendar = await tx.get(doc(getFirestore(), 'nursekaalConnectCalendars', uid));
     assertConnectAccount(uid);
+    if (calendar.exists() && calendar.data().active === true) throw Error('Delete your cloud calendar first in Team.');
     if (existing.exists()) tx.delete(ref);
   });
   const result = await readConnectProfile(uid);

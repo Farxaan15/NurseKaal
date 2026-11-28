@@ -1,0 +1,155 @@
+const {onCall,HttpsError}=require('firebase-functions/v2/https');
+const {initializeApp,getApps}=require('firebase-admin/app');
+const {getFirestore,FieldValue}=require('firebase-admin/firestore');
+const {getMessaging}=require('firebase-admin/messaging');
+const {createHash}=require('node:crypto');
+const {id,code,kind,dateOK,monthOK,slot,swapPlan}=require('./logic');
+if(!getApps().length)initializeApp();
+const db=getFirestore();
+const member=u=>db.collection('nursekaalTeamMembers').doc(u);
+const profile=u=>db.collection('nursekaalConnectProfiles').doc(u);
+const calendar=u=>db.collection('nursekaalConnectCalendars').doc(u);
+const invite=c=>db.collection('nursekaalTeamInvites').doc(c);
+const group=g=>db.collection('nursekaalTeamGroups').doc(g);
+const swap=s=>db.collection('nursekaalTeamSwaps').doc(s);
+const tokenRef=token=>db.collection('nursekaalTeamAlertTokens').doc(createHash('sha256').update(token).digest('hex'));
+const fail=(m='Action unavailable.')=>{throw new HttpsError('failed-precondition',m);};
+const requireIt=(v,m)=>{if(!v)fail(m);};
+const text=(v,n)=>typeof v==='string'?Array.from(v.trim()).slice(0,n).join(''):'';
+const safeId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v)&&!['__proto__','constructor','prototype'].includes(v);
+const key=v=>{requireIt(safeId(v),'Invalid selection.');return v;};
+const arr=(v)=>Array.isArray(v)?v:[];
+const stamp=()=>FieldValue.serverTimestamp();
+const card=(u,p)=>({uid:u,name:p.rosterName});
+const fingerprint=p=>p.createdAt?.toMillis?.()||0;
+const valid=(m,p)=>!!(m&&p&&m.active&&m.generation===fingerprint(p));
+function cap(a,n=40){requireIt(a.length<n,'Limit reached. Remove an old item first.');}
+async function read(t,r){const s=await t.get(r);return s.exists?s.data():null;}
+async function person(t,u){const p=await read(t,profile(u));const m=await read(t,member(u));return {p,m,ok:valid(m,p)};}
+async function active(t,u){const v=await person(t,u);requireIt(v.ok,'Activate your team profile first.');return v;}
+function edge(m,u){return m.contacts?.[u]||null;}
+function blocked(a,b,u,v){return edge(a,v)?.status==='blocked'||edge(b,u)?.status==='blocked';}
+function connected(a,b,u,v){return edge(a,v)?.status==='accepted'&&edge(b,u)?.status==='accepted'&&edge(a,v)?.generation===b.generation&&edge(b,u)?.generation===a.generation;}
+function putEdge(t,u,m,v,e){t.update(member(u),{contacts:{...m.contacts,[v]:e}});}
+async function readMonth(t,u,m){const c=await read(t,calendar(u));if(!c?.active)return null;const s=await read(t,calendar(u).collection('months').doc(m));return s?{codes:s.codes,revision:c.revision}:null;}
+async function allMonths(t,u){const c=await read(t,calendar(u));requireIt(c?.active,'Both calendars must be synchronized.');const q=await t.get(calendar(u).collection('months'));requireIt(q.size<=12,'Calendar limit exceeded.');const months={};q.forEach(s=>months[s.id]=s.data().codes);return {revision:c.revision,months};}
+async function relationship(t,u,v,a,b,g){if(blocked(a.m,b.m,u,v))return false;if(g){const x=await read(t,group(g));return !!(x?.members?.[u]?.generation===a.m.generation&&x.members[v]?.generation===b.m.generation&&x.members[v]?.share);}return connected(a.m,b.m,u,v)&&edge(b.m,u).share===true;}
+function recordEvent(t,u,m,msg){const events=[{id:id(),message:msg,at:Date.now()},...arr(m.events)].slice(0,40);t.update(member(u),{events});}
+function duty(m,c){return arr(m.definitions).find(x=>x.code===c)?.kind||kind(c);}
+function matchSchedule(a,b,ma,mb){return a.map((c,i)=>{const x=duty(ma,c),y=duty(mb,b[i]);return !c||!b[i]?'missing':x==='off'&&y==='off'?'off':x===y&&['day','night'].includes(x)?'same':x==='unknown'||y==='unknown'?'unknown':'different';});}
+exports.nursekaalTeam=onCall({region:'us-central1',timeoutSeconds:60,maxInstances:5},async req=>{
+ const u=req.auth?.uid; if(!u)throw new HttpsError('unauthenticated','Sign in to continue.');
+ const d=req.data||{}, op=typeof d.op==='string'?d.op:'';
+ try{let notifications=[];const result=await db.runTransaction(async t=>{
+  notifications=[];
+  const event=(tx,who,m,msg)=>{recordEvent(tx,who,m,msg);notifications.push(who);};
+  const self=await person(t,u),a=self.m;
+  if(op==='activate'){
+   requireIt(self.p,'Create your private profile first.');if(self.ok)return {code:a.code};
+   const c=code();const existing=await read(t,invite(c));requireIt(!existing,'Try again.');
+   t.set(member(u),{active:true,generation:fingerprint(self.p),code:c,contacts:{},groups:[],swaps:[],events:[]});t.create(invite(c),{uid:u,generation:fingerprint(self.p)});return {code:c};
+  }
+  if(op==='status'&&!self.ok)return {active:false};
+  requireIt(self.ok,'Activate your team profile first.');
+  if(op==='status'){
+   const contacts=[];for(const [v,e] of Object.entries(a.contacts||{})){const b=await person(t,v);if(b.ok&&e.generation===b.m.generation&&edge(b.m,u)?.generation===a.generation)contacts.push({...card(v,b.p),status:e.status,share:e.share===true,sharedWithMe:edge(b.m,u)?.share===true,canUnblock:e.blockedBy===u});}
+   const groups=[];for(const g of arr(a.groups)){const x=await read(t,group(g));if(x?.members?.[u]?.generation===a.generation)groups.push({id:g,name:x.name,count:Object.keys(x.members).length,owner:x.owner===u});}
+   const swaps=[];for(const s of arr(a.swaps).slice(0,40)){const x=await read(t,swap(s));if(x&&(x.a===u||x.b===u)){const v=x.a===u?x.b:x.a;const b=await person(t,v);if(b.ok&&x.generations?.[u]===a.generation&&x.generations?.[v]===b.m.generation)swaps.push({id:s,a:x.a,b:x.b,dateA:x.dateA,dateB:x.dateB,codeA:x.codeA,codeB:x.codeB,status:x.status,approval:x.approval,other:b.p.rosterName});}}
+   return {active:true,code:a.code,contacts,groups,swaps,events:arr(a.events),definitions:arr(a.definitions),standard:a.standard===true,push:!!a.token};
+  }
+  if(op==='setCode'){
+   const c=text(d.code,24).toUpperCase(),label=text(d.label,32);requireIt(c&&label&&!/[\x00-\x1f\x7f]/.test(c+label)&&['day','night','off','leave','training','unknown'].includes(d.kind),'Enter a code, label and duty type.');requireIt(kind(c)==='unknown'||kind(c)===d.kind,'Built-in duty types cannot be changed here.');const defs=arr(a.definitions).filter(z=>z.code!==c);cap(defs,40);t.update(member(u),{definitions:[...defs,{code:c,label,kind:d.kind}]});return {};
+  }
+  if(op==='removeCode'){t.update(member(u),{definitions:arr(a.definitions).filter(z=>z.code!==d.code)});return {};}
+  if(op==='standard'){t.update(member(u),{standard:d.enabled===true});return {};}
+  if(op==='push'){const token=text(d.token,512);requireIt(token.length>=20,'Notifications unavailable.');const prior=a.token&&a.token!==token?await read(t,tokenRef(a.token)):null;if(prior?.uid===u)t.delete(tokenRef(a.token));t.set(tokenRef(token),{uid:u,generation:a.generation});t.update(member(u),{token});return {};}
+  if(op==='pushOff'){const prior=a.token?await read(t,tokenRef(a.token)):null;if(prior?.uid===u)t.delete(tokenRef(a.token));t.update(member(u),{token:FieldValue.delete()});return {};}
+
+  if(op==='connect'){
+   const c=text(d.code,32).toUpperCase().replace(/[^A-F0-9]/g,'');requireIt(c.length===16,'Enter a valid invitation code.');const i=await read(t,invite(c));requireIt(i&&i.uid!==u,'Invitation unavailable.');const v=key(i.uid),b=await active(t,v);requireIt(i.generation===b.m.generation,'Invitation expired.');requireIt(!(edge(a,v)?.generation===b.m.generation||edge(b.m,u)?.generation===a.generation),'A connection or invitation already exists.');cap(Object.keys(a.contacts||{}));cap(Object.keys(b.m.contacts||{}));putEdge(t,u,a,v,{status:'sent',share:false,generation:b.m.generation});putEdge(t,v,b.m,u,{status:'received',share:false,generation:a.generation});event(t,v,b.m,'New colleague invitation');return {};
+  }
+  if(['accept','remove','block','unblock','share'].includes(op)){
+   const v=key(d.uid),b=await active(t,v),e=edge(a,v),other=edge(b.m,u);requireIt(e&&other&&e.generation===b.m.generation&&other.generation===a.generation,'Connection unavailable.');
+   if(op==='accept'){requireIt(e.status==='received'&&other.status==='sent','Invitation no longer pending.');putEdge(t,u,a,v,{...e,status:'accepted'});putEdge(t,v,b.m,u,{...other,status:'accepted'});event(t,v,b.m,'Colleague invitation accepted');}
+   if(op==='share'){requireIt(connected(a,b.m,u,v),'Accept the connection first.');putEdge(t,u,a,v,{...e,share:d.enabled===true});}
+   if(op==='remove'||op==='unblock'){requireIt(op==='unblock'?e.blockedBy===u:!blocked(a,b.m,u,v),'Only the person who blocked can unblock.');const ac={...a.contacts},bc={...b.m.contacts};delete ac[v];delete bc[u];t.update(member(u),{contacts:ac});t.update(member(v),{contacts:bc});}
+   if(op==='block'){putEdge(t,u,a,v,{...e,status:'blocked',share:false,blockedBy:u});putEdge(t,v,b.m,u,{...other,status:'blocked',share:false,blockedBy:u});}
+   return {};
+  }
+  if(op==='myStats'){
+   requireIt(monthOK(d.month),'Invalid month.');const own=await readMonth(t,u,d.month);const totals={day:0,night:0,off:0,leave:0,training:0,unknown:0};for(const c of own?.codes||[])if(c)totals[duty(a,c)]++;return {totals,confirmed:Object.values(totals).reduce((x,y)=>x+y,0)};
+  }
+  if(op==='findSwap'){
+   requireIt(dateOK(d.date)&&monthOK(d.month),'Choose a duty date and a month.');requireIt(a.standard===true,'Confirm your standard duties first.');const own=await allMonths(t,u);requireIt(['day','night'].includes(kind(slot(own.months,d.date))),'Choose your confirmed working duty.');const results=[];
+   for(const [v,e] of Object.entries(a.contacts||{})){
+    if(e.status!=='accepted'||!e.share)continue;const b=await person(t,v);if(!b.ok||e.generation!==b.m.generation||edge(b.m,u)?.generation!==a.generation||!connected(a,b.m,u,v)||!edge(b.m,u).share||!b.m.standard||!self.p.hospital||self.p.hospital!==b.p.hospital||self.p.offsetMinutes!==b.p.offsetMinutes)continue;
+    const root=await read(t,calendar(v));if(!root?.active)continue;const other=await allMonths(t,v);const candidates=[];
+    for(let i=1;i<=31;i++){const date=d.month+'-'+String(i).padStart(2,'0');try{swapPlan(own.months,other.months,d.date,date);candidates.push({date,code:slot(other.months,date)});}catch{}}
+    if(candidates.length)results.push({...card(v,b.p),dates:candidates.slice(0,15)});
+   }
+   return {results};
+  }
+  if(op==='compare'){
+   const v=key(d.uid),m=d.month;requireIt(monthOK(m),'Invalid month.');const b=await active(t,v);requireIt(await relationship(t,u,v,self,b,d.group?key(d.group):null),'This schedule is not shared with you.');const own=await readMonth(t,u,m),other=await readMonth(t,v,m);requireIt(other,'No shared schedule for this month.');return {name:b.p.rosterName,mine:own?.codes||Array(31).fill(''),theirs:other.codes,definitions:arr(b.m.definitions),comparison:matchSchedule(own?.codes||Array(31).fill(''),other.codes,a,b.m)};
+  }
+  if(op==='groupCreate'){
+   const name=text(d.name,60);requireIt(name.length>=2,'Enter a group name.');cap(arr(a.groups),15);const g=id(),c=code();t.create(group(g),{name,owner:u,code:c,members:{[u]:{share:false,generation:a.generation}},posts:[],offers:[]});t.create(invite(c),{group:g});t.update(member(u),{groups:[...arr(a.groups),g]});return {};
+  }
+  if(op==='groupJoin'){
+   const c=text(d.code,32).toUpperCase().replace(/[^A-F0-9]/g,'');requireIt(c.length===16,'Invalid group code.');const i=await read(t,invite(c));requireIt(i?.group,'Group invitation unavailable.');const g=key(i.group),x=await read(t,group(g));requireIt(x?.code===c&&!x.members[u],'Group unavailable or already joined.');cap(arr(a.groups),15);cap(Object.keys(x.members),20);t.update(group(g),{members:{...x.members,[u]:{share:false,generation:a.generation}}});t.update(member(u),{groups:[...arr(a.groups),g]});return {};
+  }
+  if(op.startsWith('group')||op==='offerPost'||op==='offerClose'){
+   const g=key(d.group),x=await read(t,group(g));requireIt(x?.members?.[u]?.generation===a.generation,'You are not a member.');const own=x.owner===u;
+   if(op==='groupView'){
+    requireIt(monthOK(d.month),'Invalid month.');const people=[];for(const [v,e] of Object.entries(x.members)){const b=await person(t,v);if(!b.ok||e.generation!==b.m.generation||blocked(a,b.m,u,v))continue;const m=(v===u||e.share)?await readMonth(t,v,d.month):null;people.push({...card(v,b.p),share:e.share,codes:m?.codes||null,definitions:m?arr(b.m.definitions):[]});}return {id:g,name:x.name,owner:own,code:own?x.code:null,members:people,sharing:x.members[u].share,posts:arr(x.posts).filter(p=>people.some(v=>v.uid===p.uid)),offers:arr(x.offers).filter(p=>people.some(v=>v.uid===p.uid&&v.share)&&Date.parse(p.date)>Date.now())};
+   }
+   if(op==='groupRotate'){requireIt(own,'Only the owner can renew invitations.');const c=code();const existing=await read(t,invite(c));requireIt(!existing,'Try again.');t.delete(invite(x.code));t.create(invite(c),{group:g});t.update(group(g),{code:c});return {};}
+   if(op==='groupShare'){t.update(group(g),{members:{...x.members,[u]:{...x.members[u],share:d.enabled===true}}});return {};}
+   if(op==='groupLeave'||op==='groupRemove'){
+    const v=op==='groupLeave'?u:key(d.uid);requireIt(v===u||own,'Only the owner can remove members.');requireIt(x.members[v],'Member unavailable.');requireIt(v!==x.owner||Object.keys(x.members).length===1,'Remove other members before closing your group.');const b=v===u?self:await person(t,v);const members={...x.members};delete members[v];if(b.m)t.update(member(v),{groups:arr(b.m.groups).filter(z=>z!==g)});if(!Object.keys(members).length){t.delete(group(g));t.delete(invite(x.code));}else {const c=code();t.delete(invite(x.code));t.create(invite(c),{group:g});t.update(group(g),{code:c,members,posts:arr(x.posts).filter(z=>z.uid!==v),offers:arr(x.offers).filter(z=>z.uid!==v)});}return {};
+   }
+   if(op==='groupPost'){requireIt(own,'Only the group owner can post announcements.');const body=text(d.body,300);requireIt(body.length>0,'Enter an announcement.');const recipients=[];for(const [v,e] of Object.entries(x.members)){if(v===u)continue;const b=await person(t,v);if(b.ok&&e.generation===b.m.generation&&!blocked(a,b.m,u,v))recipients.push([v,b.m]);}t.update(group(g),{posts:[{id:id(),uid:u,body,at:Date.now()},...arr(x.posts)].slice(0,20)});for(const [v,m] of recipients)event(t,v,m,'New group announcement');return {};}
+   if(op==='offerPost'){requireIt(dateOK(d.date)&&Date.parse(d.date)>Date.now(),'Choose a future date.');requireIt(x.members[u].share,'Share your calendar with this group first.');const m=await readMonth(t,u,d.date.slice(0,7)),c=m?.codes[Number(d.date.slice(8))-1];requireIt(['day','night'].includes(kind(c)),'Choose a confirmed working duty.');cap(arr(x.offers),30);requireIt(!x.offers.some(z=>z.uid===u&&z.date===d.date),'Offer already posted.');t.update(group(g),{offers:[{id:id(),uid:u,date:d.date,code:c},...arr(x.offers)]});return {};}
+   if(op==='offerClose'){t.update(group(g),{offers:arr(x.offers).filter(z=>!(z.id===d.id&&(z.uid===u||own)))});return {};}
+   fail();
+  }
+  if(op==='swapRequest'){
+   const v=key(d.uid);requireIt(v!==u,'Choose a colleague.');const b=await active(t,v);requireIt(connected(a,b.m,u,v)&&!blocked(a,b.m,u,v)&&edge(a,v).share&&edge(b.m,u).share,'Both colleagues must share their calendars.');requireIt(a.standard===true&&b.m.standard===true,'Both nurses must confirm the standard 12-hour duty pattern in Team preferences.');requireIt(self.p.hospital&&self.p.hospital===b.p.hospital&&self.p.offsetMinutes===b.p.offsetMinutes,'Both nurses must use the same hospital and time zone.');
+   const aa=await allMonths(t,u),bb=await allMonths(t,v);const plan=swapPlan(aa.months,bb.months,d.dateA,d.dateB);cap(arr(a.swaps),40);cap(arr(b.m.swaps),40);const h1=await t.get(db.collection('nursekaalTeamSwaps').where('a','==',u).limit(80));const h2=await t.get(db.collection('nursekaalTeamSwaps').where('b','==',u).limit(80));const h3=await t.get(db.collection('nursekaalTeamSwaps').where('a','==',v).limit(80));const h4=await t.get(db.collection('nursekaalTeamSwaps').where('b','==',v).limit(80));requireIt(h1.size+h2.size<80&&h3.size+h4.size<80,'Exchange history limit reached.');const s=id();t.create(swap(s),{a:u,b:v,dateA:d.dateA,dateB:d.dateB,codeA:plan.x,codeB:plan.y,offA:plan.p,offB:plan.q,revisionA:aa.revision,revisionB:bb.revision,status:'pending',approval:{},generations:{[u]:a.generation,[v]:b.m.generation},at:Date.now()});t.update(member(u),{swaps:[s,...arr(a.swaps)]});t.update(member(v),{swaps:[s,...arr(b.m.swaps)]});event(t,v,b.m,'New shift exchange request');return {};
+  }
+  if(['swapAccept','swapDecline','swapCancel','swapApprove','swapArchive'].includes(op)){
+   const s=key(d.id),x=await read(t,swap(s));requireIt(x&&(x.a===u||x.b===u)&&x.generations[u]===a.generation,'Exchange unavailable.');const v=x.a===u?x.b:x.a,b=await active(t,v);requireIt(x.generations[v]===b.m.generation,'Exchange expired.');
+   if(op==='swapArchive'){requireIt(['completed','declined','cancelled'].includes(x.status),'Only closed requests can be archived.');t.update(member(u),{swaps:arr(a.swaps).filter(z=>z!==s)});return {};}
+   requireIt(['pending','accepted'].includes(x.status),'Exchange already closed.');
+   if(op==='swapDecline'||op==='swapCancel'){requireIt(op==='swapCancel'||x.b===u,'Only the recipient can decline.');t.update(swap(s),{status:op==='swapCancel'?'cancelled':'declined'});event(t,v,b.m,'Shift exchange closed');return {};}
+   requireIt(connected(a,b.m,u,v)&&!blocked(a,b.m,u,v)&&edge(a,v).share&&edge(b.m,u).share,'Both calendars must still be shared.');
+   if(op==='swapAccept'){requireIt(x.b===u&&x.status==='pending','Request is not awaiting your acceptance.');t.update(swap(s),{status:'accepted'});event(t,v,b.m,'Shift exchange accepted — approval needed');return {};}
+   requireIt(a.standard===true&&b.m.standard===true,'Both nurses must still confirm the standard duty pattern.');requireIt(x.status==='accepted'&&d.confirmed===true,'Confirm external hospital approval first.');const approval={...x.approval,[u]:true};
+   if(!approval[x.a]||!approval[x.b]){t.update(swap(s),{approval});event(t,v,b.m,'Approval confirmation requested');return {};}
+   const aa=await allMonths(t,x.a),bb=await allMonths(t,x.b);requireIt(aa.revision===x.revisionA&&bb.revision===x.revisionB,'A schedule changed. Cancel and create a new exchange.');const plan=swapPlan(aa.months,bb.months,x.dateA,x.dateB);requireIt(plan.x===x.codeA&&plan.y===x.codeB&&plan.p===x.offA&&plan.q===x.offB,'Duties changed.');
+   for(const [who,old,next] of [[x.a,aa,plan.a],[x.b,bb,plan.b]]){const revision=old.revision+1;t.set(calendar(who),{revision,active:true,updatedAt:stamp()});for(const m of new Set([x.dateA.slice(0,7),x.dateB.slice(0,7)]))t.set(calendar(who).collection('months').doc(m),{month:m,codes:next[m],revision,updatedAt:stamp()});}
+   t.update(swap(s),{approval,status:'completed',completedAt:stamp()});event(t,u,a,'Exchange completed — review your calendar');event(t,v,b.m,'Exchange completed — review your calendar');return {};
+  }
+  if(op==='deactivate'){
+   // Read everything first, then remove references and invalidate invitation codes atomically.
+   const others=new Map(), groupRows=[], swapRows=[];const tokenOwner=a.token?await read(t,tokenRef(a.token)):null;
+   async function other(v){if(v===u)return null;if(!others.has(v)){const m=await read(t,member(v));others.set(v,m?{contacts:{...m.contacts},swaps:arr(m.swaps),generation:m.generation}:null);}return others.get(v);}
+   for(const [v,e] of Object.entries(a.contacts||{})){const b=await other(v);if(b&&e.generation===b.generation&&b.contacts[u]?.generation===a.generation)delete b.contacts[u];}
+   for(const g of arr(a.groups)){const x=await read(t,group(g));if(x?.members?.[u]?.generation!==a.generation)continue;const members={...x.members};delete members[u];groupRows.push({g,x,members});}
+   // Archived exchanges are retained by both participants until either leaves Connect.
+   const history=await t.get(db.collection('nursekaalTeamSwaps').where('a','==',u));const history2=await t.get(db.collection('nursekaalTeamSwaps').where('b','==',u));
+   for(const doc of [...history.docs,...history2.docs]){const x=doc.data();if(x.generations?.[u]!==a.generation)continue;const v=x.a===u?x.b:x.a,b=await other(v);if(b&&b.generation===x.generations[v])b.swaps=b.swaps.filter(z=>z!==doc.id);swapRows.push(doc.ref);}
+   requireIt(swapRows.length<200,'Contact support to remove your exchange history.');
+   for(const [v,b] of others)if(b)t.update(member(v),{contacts:b.contacts,swaps:b.swaps});
+   for(const {g,x,members} of groupRows){t.delete(invite(x.code));if(!Object.keys(members).length)t.delete(group(g));else {const c=code();t.create(invite(c),{group:g});t.update(group(g),{code:c,owner:x.owner===u?Object.keys(members)[0]:x.owner,members,posts:arr(x.posts).filter(z=>z.uid!==u),offers:arr(x.offers).filter(z=>z.uid!==u)});}}
+   for(const ref of swapRows)t.delete(ref);if(tokenOwner?.uid===u)t.delete(tokenRef(a.token));t.delete(invite(a.code));t.delete(member(u));return {};
+  }
+  fail();
+ });
+ // A failed notification must never roll back an already committed exchange.
+ await Promise.all([...new Set(notifications)].map(async who=>{
+  try{const m=(await member(who).get()).data(),p=(await profile(who).get()).data();if(valid(m,p)&&m.token&&(await tokenRef(m.token).get()).data()?.uid===who)await getMessaging().send({token:m.token,notification:{title:'NurseKaal',body:'You have a new team update.'},android:{priority:'normal',notification:{tag:'nursekaal-team-update',visibility:'private'}}});}
+  catch(e){console.warn('Team alert not delivered',e.code||'unknown');}
+ }));return result;
+ }catch(e){if(e instanceof HttpsError)throw e; if(e.message&&/^(Choose|Both|Adjacent)/.test(e.message))throw new HttpsError('failed-precondition',e.message);console.error('Team operation failed',op,e.code||'unknown');throw new HttpsError('internal','Could not complete this action. Try again.');}
+});

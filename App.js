@@ -5,7 +5,7 @@ import {
   House,
   CalendarDays,
   ScanLine,
-  FolderOpen,
+  Users,
   Settings,
   Sun,
   Moon,
@@ -71,6 +71,9 @@ import AlarmPreferences from './src/AlarmPreferences';
 import SettingsSection from './src/SettingsSection';
 import AlarmHealth from './src/AlarmHealth';
 import PrivacyReset from './src/PrivacyReset';
+import ConnectHome from './src/ConnectHome';
+import {useConnectCalendar} from './src/useConnectCalendar';
+import {clearTeamAlertsOnLogout} from './src/teamApi';
 
 import {
   useRosterAlarms,
@@ -231,6 +234,11 @@ function displayCode(value) {
   }
 
   return code || '?';
+}
+
+function calendarCellLabel(shift) {
+  if (!shift) return '—';
+  return String(shift.displayLabel || '').trim() || displayCode(shift.code);
 }
 
 function validDate(value) {
@@ -530,6 +538,7 @@ const [authBusy, setAuthBusy] = useState(false);
   const importLock = useRef(false);
 
   const saveLock = useRef(false);
+  const cloudRestoreLock = useRef(false);
 
   const shareLock = useRef(false);
 
@@ -705,6 +714,15 @@ useEffect(() => {
 
   const profile = data.profile;
 
+  const cloudCalendar = useConnectCalendar({
+    uid: account?.uid,
+    ready: rosterStorageLoaded && authReady,
+    profile,
+    shifts: data.shifts,
+    onRestore: restoreCloudShifts,
+    onReconcile: reconcileConnectShifts,
+  });
+
   const rosterAlarms = useRosterAlarms(
   rosterStorageLoaded,
   data.shifts,
@@ -718,6 +736,39 @@ useEffect(() => {
   // ------------------------------------------------
   // LOCAL STORAGE
   // ------------------------------------------------
+
+  async function reconcileConnectShifts(shifts, expected) {
+    const {makeMonths, canonical} = require('./src/connectCalendarPayload');
+    if (cloudRestoreLock.current || saveLock.current || importLock.current ||
+        shareLock.current || busy || saving || queued.length || pending || profileDraft ||
+        tab !== 'Team' || !rosterStorageLoaded || !account?.uid ||
+        canonical(makeMonths(data.shifts)) !== expected) {
+      Alert.alert('Review needed', 'Return to Team and check your calendar again.');
+      return false;
+    }
+    cloudRestoreLock.current = true;
+    try {
+      return await commit({...data, shifts});
+    } finally {
+      cloudRestoreLock.current = false;
+    }
+  }
+
+  async function restoreCloudShifts(shifts) {
+    if (cloudRestoreLock.current || saveLock.current || importLock.current ||
+        shareLock.current || busy || saving || queued.length || pending || profileDraft ||
+        tab !== 'Team' || !rosterStorageLoaded || Object.keys(data.shifts).length) {
+      Alert.alert('Restore unavailable', 'Return to Team with an empty calendar and no import in progress.');
+      return false;
+    }
+    cloudRestoreLock.current = true;
+    try {
+      // Do not arm alarms using unfamiliar shift definitions on a recovered phone.
+      return await commit({...data, shifts, profile: {...profile, autoRosterAlarms: false}});
+    } finally {
+      cloudRestoreLock.current = false;
+    }
+  }
 
   async function commit(nextData) {
     try {
@@ -733,6 +784,7 @@ useEffect(() => {
   }
 
   const navigate = useCallback(destination => {
+    if (cloudRestoreLock.current) return;
     setTab(destination);
 
     scrollRef.current?.scrollTo({
@@ -942,6 +994,7 @@ async function saveShiftSettings() {
         [selected]: {
           ...draft,
           code,
+          displayLabel: Array.from(String(draft.displayLabel || '').trim()).slice(0, 24).join(''),
           area: String(draft.area || '').trim(),
           confirmed: true,
         },
@@ -990,7 +1043,7 @@ async function saveShiftSettings() {
 
   const importFiles = useCallback(
     async (shared = false) => {
-      if (importLock.current || shareLock.current) {
+      if (cloudRestoreLock.current || importLock.current || shareLock.current) {
         return;
       }
 
@@ -1509,6 +1562,8 @@ async function processFiles(sourceFiles = queued) {
           ...old,
 
           code: reviewedImport.type === 'daily' && old ? old.code : code,
+          displayLabel: reviewedImport.type === 'daily' || old?.code === code
+            ? old?.displayLabel || '' : '',
 
           area:
             reviewedImport.type === 'daily'
@@ -2321,26 +2376,20 @@ function renderCalendar() {
 
                         
                   <Text
-                    numberOfLines={1}
+                    numberOfLines={shift?.displayLabel ? 2 : 1}
                     adjustsFontSizeToFit
-                    minimumFontScale={0.8}
+                    minimumFontScale={0.7}
                     style={[
                       S.calendarShiftCode,
 
-                      String(
-                        shift
-                          ? displayCode(shift.code)
-                          : '—'
-                      ).length >= 4
+                      calendarCellLabel(shift).length >= 4
                         ? S.calendarCodeLong
                         : S.calendarCodeShort,
 
                       { color: visual.fg },
                     ]}
                   >
-                    {shift
-                      ? displayCode(shift.code)
-                      : '—'}
+                    {calendarCellLabel(shift)}
                   </Text>
 
                       </View>
@@ -2449,6 +2498,7 @@ function renderCalendar() {
               <Text style={S.title}>
                 {selectedVisual.label}
               </Text>
+              {!!draft.displayLabel && <Text style={S.muted}>{draft.displayLabel}</Text>}
 
             </View>
 
@@ -2572,6 +2622,7 @@ function renderCalendar() {
                   onPress={() =>
                     setDraft(previous => ({
                       ...previous,
+                      displayLabel: normalizeCode(previous.code) === code ? previous.displayLabel : '',
                       code,
                     }))
                   }
@@ -2610,17 +2661,42 @@ function renderCalendar() {
           </View>
 
           <Field
-            label="Custom shift code"
+            label="Actual shift code"
             value={draft.code}
             onChangeText={code =>
               setDraft(previous => ({
                 ...previous,
+                displayLabel: normalizeCode(previous.code) === normalizeCode(code) ? previous.displayLabel : '',
                 code: code.toUpperCase(),
               }))
             }
             autoCapitalize="characters"
           />
 
+          <Field
+            label="Personal display label (optional)"
+            value={draft.displayLabel || ''}
+            placeholder="e.g. 😴 OFF, ☕ Rest, 🌙 N"
+            onChangeText={displayLabel =>
+              setDraft(previous => ({...previous, displayLabel}))
+            }
+            maxLength={48}
+            autoCapitalize="none"
+          />
+          <Text style={S.muted}>
+            The actual shift code controls alarms and cloud sharing. The personal label only changes this device's calendar appearance. Use short labels without private details.
+          </Text>
+          {classify(normalizeCode(draft.code), profile.codes).kind === 'unknown' && !!normalizeCode(draft.code) && (
+            <Button
+              secondary
+              title="Keep text and mark as OFF"
+              onPress={() => setDraft(previous => ({
+                ...previous,
+                displayLabel: previous.displayLabel || previous.code,
+                code: '/',
+              }))}
+            />
+          )}
           <Field
             label="Duty area"
             value={draft.area || ''}
@@ -2944,6 +3020,7 @@ function renderCalendar() {
     return (
       <>
         <Text style={S.heading}>Import schedule</Text>
+        <Button secondary title="Import history" onPress={() => navigate('Files')} />
 
         <Text style={S.muted}>
           Private on-device extraction. No network required.
@@ -3126,6 +3203,7 @@ function renderCalendar() {
     return (
       <>
         <Text style={S.heading}>My imports</Text>
+        <Button secondary title="Back to import" onPress={() => navigate('Import')} />
 
         <Text style={S.muted}>
           Your local import history. Removing history does not remove confirmed
@@ -3642,6 +3720,7 @@ function renderCalendar() {
 
           try {
 
+            await clearTeamAlertsOnLogout(account?.uid);
             await logout();
 
           } catch (error) {
@@ -3704,15 +3783,14 @@ function renderCalendar() {
   )}
 
   <Text style={S.muted}>
-    Your roster and clinical assignments
-    remain stored locally on this device.
+    Clinical assignments remain local. Cloud calendar sync is optional and uploads confirmed dates and codes only. Manage it in Team.
   </Text>
 
 </SettingsSection>
 
 
         <SettingsSection title="Privacy" subtitle="Manage locally stored information" icon={LockKeyhole}>
-          <Text style={S.muted}>Roster extraction and scheduling are local. Google Sign-In uses the internet.</Text>
+          <Text style={S.muted}>Roster extraction is local. Optional cloud profiles and calendar sync use the internet. Device reset does not delete cloud data; delete the cloud calendar and profile in Team first if needed.</Text>
           <PrivacyReset />
         </SettingsSection>
       </>
@@ -3737,8 +3815,8 @@ function renderCalendar() {
       Icon: ScanLine,
     },
     {
-      name: 'Files',
-      Icon: FolderOpen,
+      name: 'Team',
+      Icon: Users,
     },
     {
       name: 'Settings',
@@ -3778,6 +3856,7 @@ function renderCalendar() {
         {tab === 'Import' && renderImport()}
 
         {tab === 'Files' && renderFiles()}
+        {tab === 'Team' && <ConnectHome key={account?.uid || 'signed-out'} account={account} authReady={authReady} profile={profile} rosterStorageLoaded={rosterStorageLoaded} onOpenSettings={() => navigate('Settings')} calendarSync={cloudCalendar} />}
 
         {tab === 'Settings' && renderSettings()}
       </ScrollView>
@@ -3785,7 +3864,7 @@ function renderCalendar() {
       <View style={S.navigation}>
         {tabs.map(item => {
           const Icon = item.Icon;
-          const active = tab === item.name;
+          const active = tab === item.name || (tab === 'Files' && item.name === 'Import');
 
           return (
             <TouchableOpacity

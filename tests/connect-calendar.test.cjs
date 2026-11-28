@@ -1,0 +1,20 @@
+const test=require('node:test');const assert=require('node:assert/strict');
+const {makeMonths,validateMonths,canonical,diffMonths,countDays,restoreShifts,decideSync}=require('../src/connectCalendarPayload');
+const sample=()=>makeMonths({'2026-12-03':{confirmed:true,code:'N',area:'private',source:'OCR evidence',file:'secret.pdf'},'2026-12-04':{confirmed:true,code:'／'},'2026-12-05':{confirmed:false,code:'D'}});
+test('only confirmed date slots and codes, no evidence or clinical assignment',()=>{const m=sample();assert.equal(m['2026-12'][2],'N');assert.equal(m['2026-12'][3],'/');assert.equal(m['2026-12'][4],'');assert.equal(countDays(m),2);assert.doesNotMatch(JSON.stringify(m),/private|OCR|secret|area/);});
+test('off vs missing distinct',()=>assert.notEqual(sample()['2026-12'][3],sample()['2026-12'][4]));
+test('invalid date fails closed',()=>assert.throws(()=>makeMonths({'2026-02-29':{confirmed:true,code:'D'}})));
+test('leap date valid',()=>assert.equal(makeMonths({'2028-02-29':{confirmed:true,code:'D'}})['2028-02'][28],'D'));
+test('bad code fails closed',()=>assert.throws(()=>makeMonths({'2026-12-03':{confirmed:true,code:'bad\ncode'}})));
+test('month slot count and invalid trailing slots rejected',()=>{assert.throws(()=>validateMonths({'2026-12':['D']}));const a=Array(31).fill('');a[30]='N';assert.throws(()=>validateMonths({'2026-04':a}));});
+test('restore only whitelisted local fields',()=>assert.deepEqual(restoreShifts(sample()),{'2026-12-03':{code:'N',area:'',confirmed:true,source:'cloud'},'2026-12-04':{code:'/',area:'',confirmed:true,source:'cloud'}}));
+test('month edit and removal detected',()=>{assert.deepEqual(diffMonths(sample(),{}),['2026-12']);assert.deepEqual(diffMonths(sample(),sample()),[]);});
+test('stable ordering',()=>{const x=sample();const y=makeMonths({'2026-11-01':{confirmed:true,code:'D'}});assert.equal(canonical({...x,...y}),canonical({...y,...x}));});
+test('revision conflict fails closed',()=>{const baseline={revision:1,active:true,months:sample()};assert.throws(()=>decideSync({...baseline,revision:2},baseline,{}),/differs/);});
+test('deleted cloud never reuploads automatically',()=>assert.throws(()=>decideSync({revision:2,active:false,months:{}},{revision:1,months:sample()},sample()),/disabled/));
+test('same calendar adopts remote revision safely',()=>assert.equal(decideSync({active:true,revision:2,months:sample()},{revision:1,months:sample()},sample()),'same'));
+test('local confirmed edits upload only if baseline matches',()=>{const b={active:true,revision:1,months:sample()};assert.equal(decideSync(b,b,{}),'write');});
+test('12 populated month beta cap',()=>{const s={};for(let i=1;i<=12;i++)s[`2026-${String(i).padStart(2,'0')}-01`]={confirmed:true,code:'D'};s['2027-01-01']={confirmed:true,code:'D'};assert.throws(()=>makeMonths(s),/12/);});
+
+test('custom emoji and Unicode codes round trip',()=>{for(const code of ['😴 OFF','☕ REST','🌙 N','👩‍⚕️ D','عطلة','休み','ÉTÉ']) {const m=makeMonths({'2026-12-01':{confirmed:true,code,displayLabel:'private tag'}});assert.equal(restoreShifts(m)['2026-12-01'].code,code);assert.doesNotMatch(JSON.stringify(m),/private tag/);}});
+test('control characters and long codes rejected',()=>{for(const code of ['A\u0000B','A\u202eB','A'.repeat(25)]) assert.throws(()=>makeMonths({'2026-12-01':{confirmed:true,code}}));});
