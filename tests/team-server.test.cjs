@@ -27,3 +27,38 @@ test('local reconciliation protects dirty dates and preserves unaffected private
 test('group offers require shared working dates; group exit deletes access',async()=>{const h=harness();await h.setup();await h.call('alice','groupCreate',{name:'ED'});const g=(await h.call('alice','status')).groups[0].id;const x=await h.call('alice','groupView',{group:g,month:h.M});await h.call('bob','groupJoin',{code:x.code});await assert.rejects(h.call('bob','offerPost',{group:g,date:'2099-12-06'}));await h.call('bob','groupShare',{group:g,enabled:true});await assert.rejects(h.call('bob','offerPost',{group:g,date:'2099-12-05'}));await h.call('bob','offerPost',{group:g,date:'2099-12-06'});assert.equal((await h.call('alice','groupView',{group:g,month:h.M})).offers.length,1);await h.call('alice','deactivate');const view=await h.call('bob','groupView',{group:g,month:h.M});assert.equal(view.owner,true);assert.equal(view.members.length,1);});
 test('generic alerts require registered token; another account takes token ownership',async()=>{const h=harness();await h.setup();const token='x'.repeat(32);await h.call('bob','push',{token});await h.call('eve','push',{token});const a=await h.call('alice','status');await h.call('eve','connect',{code:a.code});await h.call('alice','accept',{uid:'eve'});assert.equal(h.messages.length,1);assert.equal(h.messages[0].notification.body,'You have a new team update.');await h.call('bob','pushOff');assert.equal((await h.call('bob','status')).push,false);});
 test('custom labels preserve known duty type and monthly counts',async()=>{const h=harness();await h.setup();await h.call('alice','setCode',{code:'/',label:'😴 OFF',kind:'off'});await assert.rejects(h.call('alice','setCode',{code:'N',label:'Rest',kind:'off'}));const stats=await h.call('alice','myStats',{month:h.M});assert.equal(stats.totals.off,30);assert.equal(stats.totals.night,1);assert.equal(stats.confirmed,31);});
+
+test('announcement unread counts, explicit receipts, recent ordering and outsider denial',async()=>{
+ const h=harness();await h.setup();
+ await h.call('alice','groupCreate',{name:'Older',type:'hospital'});let a=(await h.call('alice','status')).groups[0];
+ await h.call('alice','groupCreate',{name:'Newer',type:'hospital'});const b=(await h.call('alice','status')).groups.find(g=>g.name==='Newer');
+ for(const g of [a,b]){const v=await h.call('alice','groupView',{group:g.id,month:h.M});await h.call('bob','groupJoin',{code:v.code});}
+ await h.call('alice','groupPost',{group:b.id,body:'First update'});await h.call('alice','groupPost',{group:a.id,body:'Latest update'});
+ // Force different times even on a sub-millisecond in-memory backend.
+ h.store.get('nursekaalTeamGroups/'+b.id).posts[0].at=10;h.store.get('nursekaalTeamGroups/'+a.id).posts[0].at=20;
+ const groups=(await h.call('bob','status')).groups;assert.equal(groups[0].id,a.id);assert.equal(groups[0].unread,1);assert.equal(groups[0].lastPost,'Latest update');
+ const view=await h.call('bob','groupView',{group:a.id,month:h.M});assert.equal(view.posts[0].seen,false);
+ assert.equal((await h.call('bob','status')).groups[0].unread,1); // viewing group alone is not reading
+ await assert.rejects(h.call('eve','groupRead',{group:a.id,ids:[view.posts[0].id]}));
+ await h.call('bob','groupRead',{group:a.id,ids:[view.posts[0].id]});
+ assert.equal((await h.call('bob','status')).groups[0].unread,0);
+ const receipt=(await h.call('alice','groupView',{group:a.id,month:h.M})).posts[0];assert.equal(receipt.seenCount,1);assert.equal(receipt.recipientCount,1);
+ await h.call('alice','groupPost',{group:a.id,body:'Another update'});assert.equal((await h.call('bob','status')).groups.find(g=>g.id===a.id).unread,1);
+ await h.call('alice','block',{uid:'bob'});const hidden=(await h.call('bob','status')).groups.find(g=>g.id===a.id);assert.equal(hidden.unread,0);assert.equal(hidden.lastPost,'');
+});
+test('cross-hospital social groups compare calendars but reject group exchanges and hospital joins',async()=>{
+ const h=harness();await h.setup();h.store.get('nursekaalConnectProfiles/eve').hospital='Different hospital';
+ await h.call('alice','groupCreate',{name:'Hospital',type:'hospital'});const hospital=(await h.call('alice','status')).groups.find(g=>g.name==='Hospital');const hv=await h.call('alice','groupView',{group:hospital.id,month:h.M});await assert.rejects(h.call('eve','groupJoin',{code:hv.code}));
+ await h.call('alice','groupCreate',{name:'Weekend',type:'social'});const social=(await h.call('alice','status')).groups.find(g=>g.name==='Weekend');const sv=await h.call('alice','groupView',{group:social.id,month:h.M});await h.call('eve','groupJoin',{code:sv.code});await h.call('bob','groupJoin',{code:sv.code});
+ for(const u of ['alice','eve','bob'])await h.call(u,'groupShare',{group:social.id,enabled:true});
+ const view=await h.call('alice','groupView',{group:social.id,month:h.M});assert.equal(view.canSwap,false);assert.equal(view.members.find(p=>p.uid==='eve').codes[9],'D');assert.equal(view.members.find(p=>p.uid==='eve').sameHospital,false);
+ const comparison=await h.call('alice','compare',{uid:'eve',group:social.id,month:h.M});assert.equal(comparison.comparison[0],'off');
+ await assert.rejects(h.call('alice','offerPost',{group:social.id,date:'2099-12-03'}));await assert.rejects(h.call('alice','swapRequest',{group:social.id,uid:'bob',dateA:'2099-12-03',dateB:'2099-12-06'}));
+ await h.call('alice','groupSocial',{group:hospital.id});await h.call('eve','groupJoin',{code:hv.code});assert.equal((await h.call('eve','groupView',{group:hospital.id,month:h.M})).type,'social');
+});
+test('same hospital group members can exchange without colleague connection; revoked sharing stops approval',async()=>{
+ const h=harness();await h.setup();await h.call('alice','remove',{uid:'bob'});await h.call('alice','groupCreate',{name:'ED',type:'hospital'});const g=(await h.call('alice','status')).groups[0].id;const v=await h.call('alice','groupView',{group:g,month:h.M});await h.call('bob','groupJoin',{code:v.code});
+ for(const u of ['alice','bob'])await h.call(u,'groupShare',{group:g,enabled:true});const dates={group:g,uid:'bob',dateA:'2099-12-03',dateB:'2099-12-06'};
+ await h.call('alice','swapRequest',dates);let sid=(await h.call('alice','status')).swaps[0].id;await h.call('bob','swapAccept',{id:sid});await h.call('alice','swapApprove',{id:sid,confirmed:true});await h.call('bob','groupShare',{group:g,enabled:false});await assert.rejects(h.call('bob','swapApprove',{id:sid,confirmed:true}));assert.equal(h.store.get('nursekaalConnectCalendars/alice').revision,1);
+ await h.call('alice','swapCancel',{id:sid});await h.call('bob','groupShare',{group:g,enabled:true});await h.call('alice','swapRequest',dates);sid=(await h.call('alice','status')).swaps[0].id;await h.call('bob','swapAccept',{id:sid});await h.call('alice','swapApprove',{id:sid,confirmed:true});await h.call('bob','swapApprove',{id:sid,confirmed:true});assert.equal(h.store.get('nursekaalConnectCalendars/alice').revision,2);
+});

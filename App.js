@@ -37,6 +37,7 @@ import {
   Alert,
   NativeModules,
   AppState,
+  BackHandler,
   ActivityIndicator,
   StatusBar,
 } from 'react-native';
@@ -518,6 +519,7 @@ export default function App() {
   useState(false);
 
   const [tab, setTab] = useState('Home');
+  const teamBackRef = useRef(null);
 
   const [clock, setClock] = useState(Date.now());
 
@@ -783,6 +785,10 @@ useEffect(() => {
     }
   }
 
+  const scrollTeamTop = useCallback(() => {
+    scrollRef.current?.scrollTo({y: 0, animated: false});
+  }, []);
+
   const navigate = useCallback(destination => {
     if (cloudRestoreLock.current) return;
     setTab(destination);
@@ -792,6 +798,17 @@ useEffect(() => {
       animated: false,
     });
   }, []);
+
+  useEffect(() => {
+    if (tab !== 'Team' && tab !== 'Files') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (cloudRestoreLock.current) return true;
+      if (tab === 'Team' && teamBackRef.current?.()) return true;
+      navigate(tab === 'Files' ? 'Import' : 'Home');
+      return true;
+    });
+    return () => sub.remove();
+  }, [tab, navigate]);
 
   // ------------------------------------------------
   // PROFILE MANAGEMENT
@@ -3856,7 +3873,7 @@ function renderCalendar() {
         {tab === 'Import' && renderImport()}
 
         {tab === 'Files' && renderFiles()}
-        {tab === 'Team' && <ConnectHome key={account?.uid || 'signed-out'} account={account} authReady={authReady} profile={profile} rosterStorageLoaded={rosterStorageLoaded} onOpenSettings={() => navigate('Settings')} calendarSync={cloudCalendar} />}
+        {tab === 'Team' && <ConnectHome key={account?.uid || 'signed-out'} account={account} authReady={authReady} profile={profile} rosterStorageLoaded={rosterStorageLoaded} onOpenSettings={() => navigate('Settings')} calendarSync={cloudCalendar} teamBackRef={teamBackRef} onTeamNavigate={scrollTeamTop} />}
 
         {tab === 'Settings' && renderSettings()}
       </ScrollView>
