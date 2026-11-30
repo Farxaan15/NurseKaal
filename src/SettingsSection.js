@@ -2,9 +2,9 @@ import React, {useState} from 'react';
 import {StyleSheet, Text, TouchableOpacity, View} from 'react-native';
 import {ChevronDown, ChevronUp} from 'lucide-react-native';
 
-export default function SettingsSection({title, subtitle, icon: Icon, children}) {
-  const [expanded, setExpanded] = useState(false);
-  const [visited, setVisited] = useState(false);
+export default function SettingsSection({title, subtitle, icon: Icon, children, initiallyExpanded = false}) {
+  const [expanded, setExpanded] = useState(initiallyExpanded);
+  const [visited, setVisited] = useState(initiallyExpanded);
   function toggle() {
     if (!expanded) { setVisited(true); }
     setExpanded(value => !value);

@@ -83,6 +83,7 @@ export function useConnectCalendar({uid,ready,profile,shifts,onRestore,onReconci
         return;
       }
       if(action==='preview') {
+        setPreview(null);
         const remote=await readRecoveryCalendar(id,identity);guard();
         setPreview(remote.months);setMessage(remote.active?'Cloud calendar loaded for comparison.':'Cloud calendar is not active.');return;
       }
