@@ -10,6 +10,8 @@ import {GroupDirectory, GroupWorkspace} from './TeamGroups';
 import {createConnectProfile,readConnectProfile,removeConnectProfile} from './connectProfiles';
 import {teamCall,teamPush} from './teamApi';
 import {C,RADIUS,SHADOW,avatarColor} from './ui/theme';
+import BannerAd from './ads/BannerAd';
+
 const {ACCOUNT_ONLY}=require('./teamIdentityPolicy');
 const {createAndActivate}=require('./ui/screenFlow');
 const TeamBusy=createContext(false);
@@ -110,7 +112,15 @@ export default function ConnectHome({account,authReady,profile,rosterStorageLoad
  {ready&&page!=='home'&&<TouchableOpacity accessibilityRole="button" onPress={back} style={S.back}><ChevronLeft color={C.primaryDark} size={20}/><Text style={S.link}>Back</Text></TouchableOpacity>}
  {ready&&page==='home'&&<>
  <Panel><Text style={S.sectionLabel}>WORKSPACE</Text><View style={S.tiles}><MenuRow tile icon={Users} title="Groups" detail="Hospital teams & catch-up circles" count={unread?`${unread} new`:groups.length} onPress={()=>go('groups')}/><MenuRow tile tone="blue" icon={UserPlus} title="Colleagues" detail="Connections & shared schedules" count={contacts.filter(x=>x.status==='accepted').length} onPress={()=>go('people')}/><MenuRow tile tone="violet" icon={ArrowLeftRight} title="Exchanges" count={swaps.filter(x=>['pending','accepted'].includes(x.status)).length} onPress={()=>go('swaps')}/><MenuRow tile tone="amber" icon={Bell} title="Activity" count={team.events?.length||0} onPress={()=>go('activity')}/></View></Panel>
- <Fold title="Your invitation" icon={UserPlus} detail="Invite a colleague" open={inviteOpen} onPress={()=>setInviteOpen(x=>!x)}><InvitationShare code={team.code} expiresAt={team.codeExpiresAt} busy={busy} message="Connect with me on NurseKaal. Open Team, Colleagues and enter the six-digit code I send separately." onRenew={()=>call('personalRotate')}/></Fold>
+ 
+ {/* <View>
+    <BannerAd />
+  </View> */}
+ 
+ <Fold title="Your invitation" icon={UserPlus} detail="Invite a colleague" open={inviteOpen} onPress={()=>setInviteOpen(x=>!x)}>
+    
+    
+    <InvitationShare code={team.code} expiresAt={team.codeExpiresAt} busy={busy} message="Connect with me on NurseKaal. Open Team, Colleagues and enter the six-digit code I send separately." onRenew={()=>call('personalRotate')}/></Fold>
  <Fold title="More tools" icon={Settings} open={moreOpen} onPress={()=>setMoreOpen(x=>!x)}><MenuRow tone="blue" icon={Search} title="Find an exchange" onPress={()=>{setDateA('');setMonth(upcomingMonth);go('finder');}}/><MenuRow tone="violet" icon={CalendarDays} title="My statistics" onPress={()=>{go('stats');act(async()=>setStatistics(await teamCall(uid,'myStats',{month})),false);}}/><MenuRow icon={Settings} title="Preferences" onPress={()=>go('settings')}/></Fold>
  </>}
  {ready&&page==='people'&&<><Panel title="Add colleague" icon={UserPlus}><Field value={invite} onChangeText={setInvite} placeholder="6-digit invitation code" keyboardType="number-pad" maxLength={6} autoCorrect={false}/><Action title="Send invitation" disabled={!/^\d{6}$/.test(invite.trim())||busy} onPress={()=>act(async()=>{await teamCall(uid,'connect',{code:invite});setInvite('');})}/></Panel>{contacts.map(p=><Panel key={p.uid}><View style={S.row}><Avatar name={p.name}/><View style={S.flex}><Text style={S.title}>{p.name}</Text><StatusPill tone={CONTACT_TONE[p.status]}>{({accepted:p.sharedWithMe?'Schedule shared':'Connected',received:'Invitation received',sent:'Invitation sent',blocked:'Blocked'})[p.status]}</StatusPill></View></View>{p.status==='received'&&<Action title="Accept invitation" onPress={()=>call('accept',{uid:p.uid})}/>}
