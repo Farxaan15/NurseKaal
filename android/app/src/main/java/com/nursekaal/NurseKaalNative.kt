@@ -97,6 +97,11 @@ class NurseKaalNative(
         return "NurseKaalNative"
     }
 
+    @ReactMethod
+    fun getInstalledVersionCode(promise: Promise) {
+        promise.resolve(BuildConfig.VERSION_CODE)
+    }
+
     init {
         PDFBoxResourceLoader.init(ctx)
 

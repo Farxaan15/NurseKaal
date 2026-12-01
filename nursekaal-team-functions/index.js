@@ -6,6 +6,16 @@ const {createHash,randomInt}=require('node:crypto');
 const {id,kind,dateOK,monthOK,slot,swapPlan,eligible}=require('./logic');
 if(!getApps().length)initializeApp();
 const db=getFirestore();
+// Public, read-only release metadata. No login, roster or team information required.
+exports.nursekaalVersionPolicy=onCall({region:'us-central1',maxInstances:5},async()=>{
+ const snapshot=await db.collection('nursekaalReleasePolicy').doc('android').get();
+ if(!snapshot.exists)return {minimumVersionCode:0};
+ const minimumVersionCode=snapshot.data()?.minimumVersionCode;
+ if(!Number.isSafeInteger(minimumVersionCode)||minimumVersionCode<0||minimumVersionCode>2100000000){
+  throw new HttpsError('failed-precondition','Release policy is invalid.');
+ }
+ return {minimumVersionCode};
+});
 const member=u=>db.collection('nursekaalTeamMembers').doc(u);
 const profile=u=>db.collection('nursekaalConnectProfiles').doc(u);
 const calendar=u=>db.collection('nursekaalConnectCalendars').doc(u);

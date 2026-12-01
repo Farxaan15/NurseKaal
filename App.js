@@ -14,6 +14,7 @@ import {C, S} from './src/ui/theme';
 import {KeyboardAwareLayout, KeyboardAwareScrollView} from './src/ui/KeyboardAware';
 import {cleanName, normalizeCode, validDate} from './src/ui/rosterPresentation';
 import HomeScreen from './src/screens/HomeScreen';
+import UpdateGate from './src/UpdateGate';
 import CalendarScreen from './src/screens/CalendarScreen';
 import ImportScreen from './src/screens/ImportScreen';
 import ImportReviewScreen from './src/screens/ImportReviewScreen';
@@ -33,7 +34,7 @@ const now = new Date();
 // MAIN APPLICATION
 // --------------------------------------------------
 
-function App() {
+function App({versionBlocked}) {
   const [data, setData] = useState(initial);
 
   const [ready, setReady] = useState(false);
@@ -1294,6 +1295,8 @@ const countdownText =
   // LOADING
   // ------------------------------------------------
 
+  if (versionBlocked) return null;
+
   if (!ready) {
     return (
       <SafeAreaView style={S.screen} edges={['top', 'bottom', 'left', 'right']}>
@@ -1535,4 +1538,6 @@ const countdownText =
   );
 }
 
-export default function NurseKaalRoot(){return <><App/><NurseKaalAlertHost/></>;}
+export default function NurseKaalRoot(){
+  return <UpdateGate renderApp={blocked => <App versionBlocked={blocked}/>} alertHost={<NurseKaalAlertHost/>}/>;
+}

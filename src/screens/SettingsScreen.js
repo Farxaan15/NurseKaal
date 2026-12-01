@@ -1,7 +1,7 @@
 import React from 'react';
-import {Text, View, ActivityIndicator} from 'react-native';
-import {CalendarDays, ShieldCheck, AlarmClock, Settings, UserRound, Clock, Bell, LockKeyhole} from 'lucide-react-native';
-import {C, S} from '../ui/theme';
+import {Text, View, ActivityIndicator, StyleSheet} from 'react-native';
+import {CalendarDays, ShieldCheck, AlarmClock, Settings, UserRound, Clock, Bell, LockKeyhole, Info} from 'lucide-react-native';
+import {C, S, RADIUS} from '../ui/theme';
 import {Button, Field, Stat} from '../ui/components';
 import {QUICK_CODES} from '../ui/rosterConstants';
 import {normalizeCode} from '../ui/rosterPresentation';
@@ -18,6 +18,10 @@ import {clearTeamAlertsOnLogout} from '../teamApi';
 import {requestNotificationPermission, notificationModuleAvailable} from '../notifications';
 import {syncBackgroundNotifications} from '../backgroundNotifications';
 import {alarmModuleAvailable, canScheduleAlarms, requestAlarmAccess, scheduleTestAlarm, cancelTestAlarm, requestFullScreenAlarmAccess} from '../alarms';
+
+// =====================================================================
+// ALARM HANDLERS (logic unchanged)
+// =====================================================================
 
 async function handleFullScreenAlarmAccess() {
   try {
@@ -135,6 +139,67 @@ async function handleCancelTestAlarm() {
   }
 }
 
+// =====================================================================
+// SMALL COMPONENTS (new, local to this screen)
+// =====================================================================
+
+// One of the three summary tiles inside the header card.
+function HeroStat({value, label, alert}) {
+  return (
+    <View style={[styles.heroStat, alert && styles.heroStatAlert]}>
+      <Text style={styles.heroStatValue} numberOfLines={1} adjustsFontSizeToFit>
+        {value}
+      </Text>
+      <Text style={styles.heroStatLabel} numberOfLines={1}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+// Round badge: first letter of a name, or a person icon when there is none.
+function InitialAvatar({name}) {
+  const first = Array.from(String(name || '').trim())[0];
+  return (
+    <View
+      style={styles.avatar}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants">
+      {first ? (
+        <Text style={styles.avatarText}>{first.toUpperCase()}</Text>
+      ) : (
+        <UserRound size={22} color={C.primaryDark} />
+      )}
+    </View>
+  );
+}
+
+// Small green or grey pill for On / Off style states.
+function StatePill({on, children}) {
+  return (
+    <View style={[styles.statePill, on ? styles.statePillOn : styles.statePillOff]}>
+      <View style={[styles.stateDot, on ? styles.stateDotOn : styles.stateDotOff]} />
+      <Text style={[styles.stateText, on ? styles.stateTextOn : styles.stateTextOff]}>
+        {children}
+      </Text>
+    </View>
+  );
+}
+
+// Soft panel for explanatory text, so long hints read as guidance, not clutter.
+function NoteBox({children}) {
+  return (
+    <View style={styles.note}>
+      <Info size={17} color={C.info} style={styles.noteIcon} />
+      <Text style={[S.muted, styles.noteText]}>{children}</Text>
+    </View>
+  );
+}
+
+// =====================================================================
+// SETTINGS SCREEN
+// =====================================================================
+
 export default function SettingsScreen({
   scrollRef,
   openGoogleAccount,
@@ -154,10 +219,39 @@ export default function SettingsScreen({
   authBusy,
   setAuthBusy,
 }) {
+  const alarmsOn = profile.autoRosterAlarms === true;
+  const notificationsOn = !!profile.notificationsEnabled;
+  const accountValue = !authReady ? '...' : account ? 'Signed in' : 'Local';
+
     return (
       <>
-        <Text style={S.heading}>Settings</Text>
-        <Text style={S.muted}>Tap a section to manage your preferences.</Text>
+        {/* ---------- Header ---------- */}
+        <View style={S.hero}>
+          <View style={S.homeHeroTop}>
+            <View style={styles.heroLabelRow}>
+              <View style={S.liveDot} />
+              <Text style={S.heroLabel}>Your preferences</Text>
+            </View>
+            <View style={S.homeHeroIcon}>
+              <Settings size={23} color={C.onDarkAccent} />
+            </View>
+          </View>
+
+          <Text
+            style={[S.heroTitle, styles.heroTitle]}
+            accessibilityRole="header"
+            maxFontSizeMultiplier={1.3}>
+            Settings
+          </Text>
+          <Text style={S.heroText}>Tap a section to manage your preferences.</Text>
+
+          <View style={styles.heroStats}>
+            <HeroStat value={alarmsOn ? 'On' : 'Off'} label="Roster alarms" alert={!alarmsOn} />
+            <HeroStat value={notificationsOn ? 'On' : 'Off'} label="Notifications" alert={!notificationsOn} />
+            <HeroStat value={accountValue} label="Account" />
+          </View>
+        </View>
+
         <SettingsSection title="Calendar colors" subtitle="Personalize duties and shift codes" icon={CalendarDays}>
           <CalendarColorSettings colors={profile.calendarColors||{}} codes={[...new Set([...QUICK_CODES,...Object.keys(profile.codes||{}),...Object.values(data.shifts).map(r=>normalizeCode(r.code)).filter(Boolean)])]} onSave={colors=>editProfile('calendarColors',colors)} />
         </SettingsSection>
@@ -187,9 +281,19 @@ export default function SettingsScreen({
         </SettingsSection>
 
         <SettingsSection title="Your profile" subtitle="Document imports only" icon={UserRound}>
-          <Text style={S.label}>{profile.name || 'Roster identity not set'}</Text>
+          <View style={styles.identityRow}>
+            <InitialAvatar name={profile.name} />
 
-          <Text style={S.muted}>Employee ID: {profile.id || 'Not set'}</Text>
+            <View style={styles.identityBody}>
+              <Text style={[S.label, styles.identityName]} numberOfLines={1}>
+                {profile.name || 'Roster identity not set'}
+              </Text>
+
+              <View style={styles.idPill}>
+                <Text style={styles.idPillText}>Employee ID: {profile.id || 'Not set'}</Text>
+              </View>
+            </View>
+          </View>
 
           <Button
             secondary
@@ -199,58 +303,62 @@ export default function SettingsScreen({
 
         </SettingsSection>
 
-       
+
 <SettingsSection title="Shift and wake-up settings" subtitle="Duty times and preparation time" icon={Clock}>
 
   {shiftSettings ? (
 
     <>
 
-      <Text style={S.muted}>
+      <NoteBox>
         Customize your hospital's shift starting
         times using the 24-hour clock.
-      </Text>
+      </NoteBox>
 
-      <Field
-        label="Day shift starts"
-        value={shiftSettings.dayStart}
-        onChangeText={dayStart =>
-          setShiftSettings(previous => ({
-            ...previous,
-            dayStart,
-          }))
-        }
-        placeholder="07:00"
-        maxLength={5}
-        editable={!shiftSettingsSaving}
-      />
+      <View style={styles.fieldGroup}>
 
-      <Field
-        label="Night shift starts"
-        value={shiftSettings.nightStart}
-        onChangeText={nightStart =>
-          setShiftSettings(previous => ({
-            ...previous,
-            nightStart,
-          }))
-        }
-        placeholder="19:00"
-        maxLength={5}
-        editable={!shiftSettingsSaving}
-      />
+        <Field
+          label="Day shift starts"
+          value={shiftSettings.dayStart}
+          onChangeText={dayStart =>
+            setShiftSettings(previous => ({
+              ...previous,
+              dayStart,
+            }))
+          }
+          placeholder="07:00"
+          maxLength={5}
+          editable={!shiftSettingsSaving}
+        />
 
-      <Field
-        label="Wake-up lead time (minutes)"
-        value={shiftSettings.lead}
-        onChangeText={lead =>
-          setShiftSettings(previous => ({
-            ...previous,
-            lead,
-          }))
-        }
-        keyboardType="number-pad"
-        editable={!shiftSettingsSaving}
-      />
+        <Field
+          label="Night shift starts"
+          value={shiftSettings.nightStart}
+          onChangeText={nightStart =>
+            setShiftSettings(previous => ({
+              ...previous,
+              nightStart,
+            }))
+          }
+          placeholder="19:00"
+          maxLength={5}
+          editable={!shiftSettingsSaving}
+        />
+
+        <Field
+          label="Wake-up lead time (minutes)"
+          value={shiftSettings.lead}
+          onChangeText={lead =>
+            setShiftSettings(previous => ({
+              ...previous,
+              lead,
+            }))
+          }
+          keyboardType="number-pad"
+          editable={!shiftSettingsSaving}
+        />
+
+      </View>
 
       <Button
         title={
@@ -288,24 +396,28 @@ export default function SettingsScreen({
 
     <>
 
-      <View style={S.row}>
+      <View style={styles.statGroup}>
+
+        <View style={S.row}>
+
+          <Stat
+            label="Day starts"
+            value={profile.dayStart || '07:00'}
+          />
+
+          <Stat
+            label="Night starts"
+            value={profile.nightStart || '19:00'}
+          />
+
+        </View>
 
         <Stat
-          label="Day starts"
-          value={profile.dayStart || '07:00'}
-        />
-
-        <Stat
-          label="Night starts"
-          value={profile.nightStart || '19:00'}
+          label="Wake-up preparation"
+          value={`${profile.lead ?? 90} min`}
         />
 
       </View>
-
-      <Stat
-        label="Wake-up preparation"
-        value={`${profile.lead ?? 90} min`}
-      />
 
       <Button
         secondary
@@ -328,11 +440,11 @@ export default function SettingsScreen({
 
   )}
 
-  <Text style={S.muted}>
+  <NoteBox>
     Hospital time zone: UTC+3.
     Notification countdowns update automatically.
     Manage automatic ringing alarms in Settings.
-  </Text>
+  </NoteBox>
 
 </SettingsSection>
 
@@ -340,12 +452,12 @@ export default function SettingsScreen({
 
 <SettingsSection title="Test your alarm" subtitle="Check sound and lock-screen delivery" icon={AlarmClock}>
 
-  <View style={S.wakeAlarmHeader}>
+  <View style={[S.wakeAlarmHeader, styles.alarmHeader]}>
 
-    <View style={S.wakeAlarmIcon}>
+    <View style={[S.wakeAlarmIcon, styles.alarmIconBadge]}>
       <AlarmClock
         size={26}
-        color="#087F75"
+        color={C.primary}
         strokeWidth={2}
       />
     </View>
@@ -364,7 +476,7 @@ export default function SettingsScreen({
 
   </View>
 
-  <View style={S.wakeAlarmInfo}>
+  <View style={[S.wakeAlarmInfo, styles.alarmInfo]}>
 
     <Text style={S.wakeAlarmInfoText}>
       Test your alarm sound and vibration
@@ -394,30 +506,34 @@ export default function SettingsScreen({
     onPress={handleCancelTestAlarm}
   />
 
-  <Text style={S.wakeAlarmHint}>
+  <Text style={[S.wakeAlarmHint, styles.alarmHint]}>
     The test alarm uses your phone's alarm
     volume and works without internet.
   </Text>
 
 </SettingsSection>
 
-     
+
 
 
 <SettingsSection title="Shift notifications" subtitle="Countdown and notification privacy" icon={Bell}>
 
-  <Text style={S.muted}>
+  <NoteBox>
     See your next shift, live countdown and duty
     assignment without opening NurseKaal.
-  </Text>
+  </NoteBox>
 
-  <Text style={S.label}>
-    {
-      profile.notificationsEnabled
-        ? 'Status: Enabled'
-        : 'Status: Disabled'
-    }
-  </Text>
+  <View style={styles.statusRow}>
+
+    <StatePill on={!!profile.notificationsEnabled}>
+      {
+        profile.notificationsEnabled
+          ? 'Status: Enabled'
+          : 'Status: Disabled'
+      }
+    </StatePill>
+
+  </View>
 
   <Button
     title={
@@ -490,11 +606,11 @@ export default function SettingsScreen({
     }
   />
 
-  <Text style={S.muted}>
+  <NoteBox>
     Duty details are optional. Android lock-screen
     privacy settings control which information
     is visible when your phone is locked.
-  </Text>
+  </NoteBox>
 
   <Button
     secondary
@@ -543,13 +659,13 @@ export default function SettingsScreen({
 </SettingsSection>
 
 
-          
+
 <ScrollAnchor scrollRef={scrollRef} enabled={openGoogleAccount}>
 <SettingsSection title="Google account" subtitle="Manage your sign-in" icon={UserRound} initiallyExpanded={openGoogleAccount}>
 
   {!authReady ? (
 
-    <View style={S.row}>
+    <View style={[S.row, styles.checking]}>
 
       <ActivityIndicator
         size="small"
@@ -566,24 +682,33 @@ export default function SettingsScreen({
 
     <>
 
-      <Text style={{
-        ...S.label,
-        color: C.success,
-      }}>
-        Signed in
-      </Text>
+      <View style={styles.identityRow}>
 
-      {!!account.name && (
+        <InitialAvatar name={account.name || account.email} />
 
-        <Text style={S.title}>
-          {account.name}
-        </Text>
+        <View style={styles.identityBody}>
 
-      )}
+          <View style={styles.signedPill}>
+            <Text style={[S.label, styles.signedText, {color: C.success}]}>
+              Signed in
+            </Text>
+          </View>
 
-      <Text style={S.muted}>
-        {account.email || account.uid}
-      </Text>
+          {!!account.name && (
+
+            <Text style={S.title}>
+              {account.name}
+            </Text>
+
+          )}
+
+          <Text style={S.muted} numberOfLines={1}>
+            {account.email || account.uid}
+          </Text>
+
+        </View>
+
+      </View>
 
       <Button
         secondary
@@ -623,11 +748,11 @@ export default function SettingsScreen({
 
     <>
 
-      <Text style={S.muted}>
+      <NoteBox>
         You are not signed in.
         You can continue using your local
         nursing schedule without an account.
-      </Text>
+      </NoteBox>
 
       <Button
         disabled={authBusy}
@@ -662,17 +787,230 @@ export default function SettingsScreen({
 
   )}
 
-  <Text style={S.muted}>
+  <NoteBox>
     Clinical assignments remain local. Cloud calendar sync is optional and uploads confirmed dates and codes only. Manage it in Team.
-  </Text>
+  </NoteBox>
 
 </SettingsSection>
 </ScrollAnchor>
 
         <SettingsSection title="Privacy" subtitle="Manage locally stored information" icon={LockKeyhole}>
-          <Text style={S.muted}>Roster extraction is local. Optional cloud profiles and calendar sync use the internet. Device reset does not delete cloud data; delete the cloud calendar and profile in Team first if needed.</Text>
+          <NoteBox>Roster extraction is local. Optional cloud profiles and calendar sync use the internet. Device reset does not delete cloud data; delete the cloud calendar and profile in Team first if needed.</NoteBox>
           <PrivacyReset />
         </SettingsSection>
       </>
     );
 }
+
+// =====================================================================
+// SCREEN STYLES (built from the shared theme tokens)
+// =====================================================================
+
+const styles = StyleSheet.create({
+  // Header
+  heroLabelRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  heroTitle: {
+    flexShrink: 1,
+  },
+  heroStats: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  heroStat: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'center',
+    gap: 2,
+    backgroundColor: C.darkRaised,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: C.darkRaised,
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+  },
+  heroStatAlert: {
+    borderColor: C.onDarkAccent,
+  },
+  heroStatValue: {
+    fontSize: 19,
+    fontWeight: '800',
+    lineHeight: 25,
+    color: C.onDark,
+    fontVariant: ['tabular-nums'],
+  },
+  heroStatLabel: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: C.onDarkMuted,
+    textAlign: 'center',
+  },
+
+  // Avatar and identity rows (profile + account)
+  identityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  identityBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  identityName: {
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  avatar: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: C.primaryLight,
+    borderWidth: 2,
+    borderColor: C.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    fontSize: 21,
+    fontWeight: '800',
+    color: C.primaryDark,
+  },
+  idPill: {
+    alignSelf: 'flex-start',
+    backgroundColor: C.surfaceSoft,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: C.border,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  idPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: C.muted,
+    fontVariant: ['tabular-nums'],
+  },
+
+  // Guidance notes
+  note: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    backgroundColor: C.infoLight,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: C.infoBorder,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  noteIcon: {
+    marginTop: 1,
+  },
+  noteText: {
+    flex: 1,
+  },
+
+  // Forms and stats
+  fieldGroup: {
+    gap: 11,
+  },
+  statGroup: {
+    gap: 10,
+  },
+
+  // Alarm test
+  alarmHeader: {
+    backgroundColor: C.surfaceSoft,
+    borderRadius: RADIUS.lg,
+    borderWidth: 1,
+    borderColor: C.border,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+  },
+  alarmIconBadge: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    backgroundColor: C.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  alarmInfo: {
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: C.primaryBorder,
+  },
+  alarmHint: {
+    textAlign: 'center',
+  },
+
+  // Notifications and account state
+  statusRow: {
+    flexDirection: 'row',
+  },
+  statePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  statePillOn: {
+    backgroundColor: C.successLight,
+    borderColor: C.successBorder,
+  },
+  statePillOff: {
+    backgroundColor: C.surfaceSoft,
+    borderColor: C.border,
+  },
+  stateDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  stateDotOn: {
+    backgroundColor: C.success,
+  },
+  stateDotOff: {
+    backgroundColor: C.muted,
+  },
+  stateText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  stateTextOn: {
+    color: C.success,
+  },
+  stateTextOff: {
+    color: C.muted,
+  },
+  signedPill: {
+    alignSelf: 'flex-start',
+    backgroundColor: C.successLight,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: C.successBorder,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  signedText: {
+    fontSize: 12,
+    fontWeight: '800',
+    lineHeight: 17,
+  },
+  checking: {
+    backgroundColor: C.surfaceSoft,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: C.border,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+  },
+});
