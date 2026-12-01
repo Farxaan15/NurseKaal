@@ -1,7 +1,7 @@
 import React from 'react';
 import {Text, View, ActivityIndicator, StyleSheet} from 'react-native';
 import {CalendarDays, ShieldCheck, AlarmClock, Settings, UserRound, Clock, Bell, LockKeyhole, Info} from 'lucide-react-native';
-import {C, S, RADIUS} from '../ui/theme';
+import {C, S, RADIUS, SHADOW} from '../ui/theme';
 import {Button, Field, Stat} from '../ui/components';
 import {QUICK_CODES} from '../ui/rosterConstants';
 import {normalizeCode} from '../ui/rosterPresentation';
@@ -18,7 +18,7 @@ import {clearTeamAlertsOnLogout} from '../teamApi';
 import {requestNotificationPermission, notificationModuleAvailable} from '../notifications';
 import {syncBackgroundNotifications} from '../backgroundNotifications';
 import {alarmModuleAvailable, canScheduleAlarms, requestAlarmAccess, scheduleTestAlarm, cancelTestAlarm, requestFullScreenAlarmAccess} from '../alarms';
-
+import RewardedAd from '../ads/RewardedAd';
 // =====================================================================
 // ALARM HANDLERS (logic unchanged)
 // =====================================================================
@@ -144,10 +144,14 @@ async function handleCancelTestAlarm() {
 // =====================================================================
 
 // One of the three summary tiles inside the header card.
+// A tile that needs attention (alarms or notifications off) turns amber.
 function HeroStat({value, label, alert}) {
   return (
     <View style={[styles.heroStat, alert && styles.heroStatAlert]}>
-      <Text style={styles.heroStatValue} numberOfLines={1} adjustsFontSizeToFit>
+      <Text
+        style={[styles.heroStatValue, alert && styles.heroStatValueAlert]}
+        numberOfLines={1}
+        adjustsFontSizeToFit>
         {value}
       </Text>
       <Text style={styles.heroStatLabel} numberOfLines={1}>
@@ -226,29 +230,35 @@ export default function SettingsScreen({
     return (
       <>
         {/* ---------- Header ---------- */}
-        <View style={S.hero}>
-          <View style={S.homeHeroTop}>
-            <View style={styles.heroLabelRow}>
-              <View style={S.liveDot} />
-              <Text style={S.heroLabel}>Your preferences</Text>
-            </View>
-            <View style={S.homeHeroIcon}>
-              <Settings size={23} color={C.onDarkAccent} />
-            </View>
-          </View>
+        <View style={styles.headerCard}>
+          <View style={styles.headerStrip} />
 
-          <Text
-            style={[S.heroTitle, styles.heroTitle]}
-            accessibilityRole="header"
-            maxFontSizeMultiplier={1.3}>
-            Settings
-          </Text>
-          <Text style={S.heroText}>Tap a section to manage your preferences.</Text>
+          <View style={styles.headerBody}>
+            <Text style={styles.headerCaption}>Your preferences</Text>
 
-          <View style={styles.heroStats}>
-            <HeroStat value={alarmsOn ? 'On' : 'Off'} label="Roster alarms" alert={!alarmsOn} />
-            <HeroStat value={notificationsOn ? 'On' : 'Off'} label="Notifications" alert={!notificationsOn} />
-            <HeroStat value={accountValue} label="Account" />
+            <View style={styles.headerMain}>
+              <View style={styles.headerIcon}>
+                <Settings size={30} color={C.primary} strokeWidth={2} />
+              </View>
+
+              <View style={styles.headerText}>
+                <Text
+                  style={styles.heroTitle}
+                  accessibilityRole="header"
+                  maxFontSizeMultiplier={1.3}>
+                  Settings
+                </Text>
+                <Text style={styles.headerSub}>
+                  Tap a section to manage your preferences.
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.heroStats}>
+              <HeroStat value={alarmsOn ? 'On' : 'Off'} label="Roster alarms" alert={!alarmsOn} />
+              <HeroStat value={notificationsOn ? 'On' : 'Off'} label="Notifications" alert={!notificationsOn} />
+              <HeroStat value={accountValue} label="Account" />
+            </View>
           </View>
         </View>
 
@@ -798,7 +808,29 @@ export default function SettingsScreen({
           <NoteBox>Roster extraction is local. Optional cloud profiles and calendar sync use the internet. Device reset does not delete cloud data; delete the cloud calendar and profile in Team first if needed.</NoteBox>
           <PrivacyReset />
         </SettingsSection>
+
+
+<RewardedAd
+  title="Earn a NurseKaal Credit"
+  description="Watch a short video to receive one NurseKaal credit."
+  buttonText="Watch video · Earn 1 credit"
+  onReward={reward => {
+    console.log(
+      '[NurseKaal] Reward received:',
+      reward,
+    );
+
+    // FUTURE IMPLEMENTATION:
+    // Save credit to user balance.
+    // Unlock an optional feature.
+  }}
+/>
+
+
       </>
+
+
+
     );
 }
 
@@ -807,15 +839,62 @@ export default function SettingsScreen({
 // =====================================================================
 
 const styles = StyleSheet.create({
-  // Header
-  heroLabelRow: {
-    flex: 1,
+  // Header card
+  headerCard: {
+    backgroundColor: C.card,
+    borderRadius: RADIUS.xxl,
+    borderWidth: 1,
+    borderColor: C.border,
+    overflow: 'hidden',
+    ...SHADOW.card,
+  },
+  headerStrip: {
+    height: 6,
+    backgroundColor: C.primary,
+  },
+  headerBody: {
+    padding: 16,
+    gap: 14,
+  },
+  headerCaption: {
+    fontSize: 13,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+    color: C.primary,
+  },
+  headerMain: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 14,
+  },
+  headerIcon: {
+    width: 66,
+    height: 66,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: C.primaryBorder,
+    backgroundColor: C.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerText: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  headerSub: {
+    fontSize: 14,
+    fontWeight: '500',
+    lineHeight: 20,
+    color: C.muted,
   },
   heroTitle: {
     flexShrink: 1,
+    fontSize: 26,
+    fontWeight: '800',
+    letterSpacing: -0.5,
+    lineHeight: 32,
+    color: C.text,
   },
   heroStats: {
     flexDirection: 'row',
@@ -826,27 +905,31 @@ const styles = StyleSheet.create({
     minWidth: 0,
     alignItems: 'center',
     gap: 2,
-    backgroundColor: C.darkRaised,
+    backgroundColor: C.surfaceSoft,
     borderRadius: RADIUS.md,
     borderWidth: 1,
-    borderColor: C.darkRaised,
+    borderColor: C.border,
     paddingVertical: 10,
     paddingHorizontal: 6,
   },
   heroStatAlert: {
-    borderColor: C.onDarkAccent,
+    backgroundColor: C.warning,
+    borderColor: C.warningBorder,
   },
   heroStatValue: {
     fontSize: 19,
     fontWeight: '800',
     lineHeight: 25,
-    color: C.onDark,
+    color: C.primaryDark,
     fontVariant: ['tabular-nums'],
+  },
+  heroStatValueAlert: {
+    color: C.warningText,
   },
   heroStatLabel: {
     fontSize: 11.5,
     fontWeight: '700',
-    color: C.onDarkMuted,
+    color: C.muted,
     textAlign: 'center',
   },
 

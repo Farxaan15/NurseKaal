@@ -14,6 +14,7 @@ import {C, S} from './src/ui/theme';
 import {KeyboardAwareLayout, KeyboardAwareScrollView} from './src/ui/KeyboardAware';
 import {cleanName, normalizeCode, validDate} from './src/ui/rosterPresentation';
 import HomeScreen from './src/screens/HomeScreen';
+import BannerAd from './src/ads/BannerAd';
 import UpdateGate from './src/UpdateGate';
 import CalendarScreen from './src/screens/CalendarScreen';
 import ImportScreen from './src/screens/ImportScreen';
@@ -1502,6 +1503,16 @@ const countdownText =
           setAuthBusy={setAuthBusy}
         />}
       </KeyboardAwareScrollView>
+
+      {!versionBlocked &&
+        !busy &&
+        !saving &&
+        !profileDraft &&
+        !pending &&
+        !selected &&
+        queued.length === 0 && (
+          <BannerAd />
+        )}
 
       <View style={S.navigation}>
         {tabs.map(item => {

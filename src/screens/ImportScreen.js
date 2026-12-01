@@ -6,11 +6,10 @@ import {
   ActivityIndicator,
   StyleSheet,
 } from 'react-native';
-import Svg, {Path} from 'react-native-svg';
 import {
   CalendarDays,
+  Check,
   FileText,
-  History,
   Share2,
   ShieldCheck,
   Upload,
@@ -20,35 +19,60 @@ import {Card, Button, Field} from '../ui/components';
 import {MONTHS, FULL_MONTHS} from '../ui/rosterConstants';
 import ManualMonthEntry from '../ManualMonthEntry';
 
+import BannerAd from '../ads/BannerAd';
+
 // =====================================================================
 // SMALL COMPONENTS (new, local to this screen)
 // =====================================================================
 
-// Same decorative heartbeat trace used on the home screen.
-function PulseLine() {
+// Colours for the miniature roster drawn on the document illustration.
+// d = day, n = night, o = off. Same palette as the calendar chips.
+const PREVIEW_COLORS = {d: '#087E89', n: '#57449B', o: '#216B46'};
+const PREVIEW_ROWS = [
+  ['d', 'd', 'n', 'o'],
+  ['o', 'd', 'n', 'n'],
+  ['d', 'o', 'd', 'n'],
+];
+
+// A small stack of paper with a roster grid and an upload badge.
+// Purely decorative, so it is hidden from screen readers.
+function RosterIllustration() {
   return (
     <View
+      style={styles.stack}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants">
-      <Svg width="100%" height={34} viewBox="0 0 320 34" preserveAspectRatio="none">
-        <Path
-          d="M0 18H92l8-5 8 5h16l6 7 9-22 10 29 8-14h18l11-8 11 8H320"
-          stroke={C.accent}
-          strokeWidth={2}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          fill="none"
-          opacity={0.7}
-        />
-      </Svg>
+      <View style={[styles.sheet, styles.sheetBack]} />
+      <View style={[styles.sheet, styles.sheetMid]} />
+
+      <View style={[styles.sheet, styles.sheetFront]}>
+        <View style={styles.sheetHeader} />
+        {PREVIEW_ROWS.map((row, rowIndex) => (
+          <View key={rowIndex} style={styles.sheetRow}>
+            {row.map((cell, cellIndex) => (
+              <View
+                key={cellIndex}
+                style={[styles.sheetCell, {backgroundColor: PREVIEW_COLORS[cell]}]}
+              />
+            ))}
+          </View>
+        ))}
+      </View>
+
+      <View style={styles.uploadBadge}>
+        <Upload size={18} color={C.white} strokeWidth={2.4} />
+      </View>
     </View>
   );
 }
 
-function FormatChip({label}) {
+function DockPoint({label}) {
   return (
-    <View style={styles.formatChip}>
-      <Text style={styles.formatChipText}>{label}</Text>
+    <View style={styles.dockPoint}>
+      <View style={styles.dockPointIcon}>
+        <Check size={11} color={C.primaryDark} strokeWidth={3} />
+      </View>
+      <Text style={styles.dockPointText}>{label}</Text>
     </View>
   );
 }
@@ -96,7 +120,7 @@ export default function ImportScreen({
           <Text style={S.heading} accessibilityRole="header">
             Private on-device extraction. No network required.
           </Text>
-         
+
         </View>
       </View>
 
@@ -128,39 +152,42 @@ export default function ImportScreen({
         </Card>
       )}
 
-      {/* ---------- Upload hero ---------- */}
-      <View style={S.hero}>
-        <View style={S.homeHeroTop}>
-          <View style={styles.heroLabelRow}>
-            <View style={S.liveDot} />
-            <Text style={S.heroLabel}>Ready to import</Text>
-          </View>
-          <View style={S.homeHeroIcon}>
-            <Upload size={23} color={C.onDarkAccent} />
-          </View>
+
+      {/* ---------- Sponsored advertisement ---------- */}
+      
+{/*            
+              <View>
+                <BannerAd />
+              </View> */}
+           
+      
+            {/* ---------- Selected date details ---------- */}
+
+      {/* ---------- Import dock ---------- */}
+      <Card style={[S.homeCard, styles.dock]}>
+        <View style={[styles.dropZone, busy && styles.dropZoneBusy]}>
+          <RosterIllustration />
+
+          <Text style={styles.dockTitle} maxFontSizeMultiplier={1.3}>
+            Add your monthly roster
+          </Text>
+          <Text style={[S.muted, styles.dockText]}>
+            Pick the hospital PDF or screenshots and we will read your shifts.
+          </Text>
         </View>
-
-        <Text style={[S.heroTitle, styles.heroTitle]} maxFontSizeMultiplier={1.3}>
-          Add your monthly roster
-        </Text>
-        <Text style={S.heroText}>
-          Pick the hospital PDF or screenshots and we will read your shifts.
-        </Text>
-
-        <View style={styles.chips}>
-          <FormatChip label="PDF" />
-          <FormatChip label="Screenshots" />
-          <FormatChip label="On your phone" />
-        </View>
-
-        <PulseLine />
 
         <Button
           title="Choose monthly PDF or screenshots"
           disabled={busy}
           onPress={() => importFiles()}
         />
-      </View>
+
+        <View style={styles.dockPoints}>
+          <DockPoint label="PDF" />
+          <DockPoint label="Screenshots" />
+          <DockPoint label="On your phone" />
+        </View>
+      </Card>
 
       {/* ---------- Import history ---------- */}
       <Button secondary title="Import history" onPress={() => navigate('Files')} />
@@ -388,32 +415,129 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
 
-  heroLabelRow: {
-    flex: 1,
-    flexDirection: 'row',
+  // ---- Import dock ----
+  dock: {
+    gap: 12,
+  },
+  dropZone: {
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+    backgroundColor: C.surfaceSoft,
+    borderRadius: RADIUS.xl,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: C.primaryBorder,
+    paddingTop: 18,
+    paddingBottom: 16,
+    paddingHorizontal: 16,
   },
-  heroTitle: {
-    flexShrink: 1,
+  dropZoneBusy: {
+    opacity: 0.6,
   },
-  chips: {
+  dockTitle: {
+    fontSize: 19,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+    lineHeight: 26,
+    color: C.text,
+    textAlign: 'center',
+    marginTop: 6,
+  },
+  dockText: {
+    textAlign: 'center',
+    paddingHorizontal: 6,
+  },
+  dockPoints: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    justifyContent: 'center',
     gap: 8,
   },
-  formatChip: {
-    backgroundColor: C.darkRaised,
+  dockPoint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: C.surfaceSoft,
     borderRadius: RADIUS.pill,
     borderWidth: 1,
-    borderColor: C.darkBorder,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    borderColor: C.border,
+    paddingLeft: 6,
+    paddingRight: 11,
+    paddingVertical: 5,
   },
-  formatChipText: {
+  dockPointIcon: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: C.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dockPointText: {
     fontSize: 12,
     fontWeight: '700',
-    color: C.onDark,
+    color: C.muted,
+  },
+
+  // ---- Roster illustration ----
+  stack: {
+    width: 112,
+    height: 96,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheet: {
+    position: 'absolute',
+    width: 68,
+    height: 80,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: C.primaryBorder,
+    backgroundColor: C.card,
+  },
+  sheetBack: {
+    backgroundColor: C.primaryLight,
+    transform: [{rotate: '-9deg'}, {translateX: -14}],
+  },
+  sheetMid: {
+    backgroundColor: C.card,
+    transform: [{rotate: '7deg'}, {translateX: 12}],
+  },
+  sheetFront: {
+    padding: 8,
+    gap: 5,
+    borderColor: C.border,
+    ...SHADOW.card,
+  },
+  sheetHeader: {
+    height: 7,
+    width: '55%',
+    borderRadius: 4,
+    backgroundColor: C.primaryBorder,
+    marginBottom: 2,
+  },
+  sheetRow: {
+    flexDirection: 'row',
+    gap: 4,
+  },
+  sheetCell: {
+    flex: 1,
+    height: 14,
+    borderRadius: 4,
+  },
+  uploadBadge: {
+    position: 'absolute',
+    right: 6,
+    bottom: 0,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: C.primary,
+    borderWidth: 3,
+    borderColor: C.surfaceSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...SHADOW.button,
   },
 
   manualWrap: {

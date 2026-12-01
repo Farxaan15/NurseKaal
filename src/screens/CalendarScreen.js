@@ -5,6 +5,7 @@ import {C, S, RADIUS, SHADOW} from '../ui/theme';
 import {Card, Button, Field} from '../ui/components';
 import ScrollAnchor from '../ui/ScrollAnchor';
 import ShiftColorPicker from '../ui/ShiftColorPicker';
+import BannerAd from '../ads/BannerAd';
 import {FULL_MONTHS, WEEKDAYS, QUICK_CODES} from '../ui/rosterConstants';
 import {calendarVisual, calendarCellLabel, normalizeCode, displayCode, formatDate, formatTime} from '../ui/rosterPresentation';
 const {dateKey, daysInMonth, classify, resolveShift, timing} = require('../engine');
@@ -137,91 +138,164 @@ export default function CalendarScreen({
         My schedule
       </Text>
 
-      
+
 
       {/* ---------- Upcoming duty ---------- */}
 
       {!!next && !!nextVisual && (
 
-        <View style={S.calendarHero}>
+        <View style={styles.nextCard}>
 
-          <View style={styles.heroLabelRow}>
-            <View style={S.liveDot} />
-            <Text style={S.heroLabel}>
-              UPCOMING DUTY
-            </Text>
-          </View>
+          {/* Colour strip: follows the shift's own colour */}
+          <View
+            style={[
+              styles.nextStrip,
+              {backgroundColor: nextVisual.fg},
+            ]}
+          />
 
-          <View style={S.calendarHeroRow}>
+          <View style={styles.nextBody}>
 
-            <View
-              style={[
-                S.calendarHeroIcon,
-                styles.heroIcon,
-                {
-                  backgroundColor: nextVisual.bg,
-                },
-              ]}
-            >
+            <View style={styles.nextTop}>
 
-              <nextVisual.Icon
-                size={28}
-                color={nextVisual.fg}
-                strokeWidth={2}
-              />
-
-            </View>
-
-            <View style={[S.flexOne, styles.heroInfo]}>
-
-              <Text style={S.calendarHeroTitle}>
-                {nextVisual.label}
+              <Text style={styles.nextCaption}>
+                Upcoming duty
               </Text>
 
-              <View style={styles.heroMeta}>
-                <CalendarDays size={14} color={C.onDarkAccent} />
-                <Text style={[S.heroText, styles.shrink]}>
-                  {formatDate(next.date)}
-                </Text>
+              {!!next.code && (
+                <View
+                  style={[
+                    styles.nextCode,
+                    {
+                      backgroundColor: nextVisual.bg,
+                      borderColor: nextVisual.border,
+                    },
+                  ]}
+                  accessible
+                  accessibilityLabel={`Shift code ${displayCode(next.code)}`}
+                >
+                  <Text
+                    style={[
+                      styles.nextCodeText,
+                      {color: nextVisual.fg},
+                    ]}
+                  >
+                    {displayCode(next.code)}
+                  </Text>
+                </View>
+              )}
+
+            </View>
+
+            <View style={styles.nextMain}>
+
+              <View
+                style={[
+                  styles.nextIcon,
+                  {
+                    backgroundColor: nextVisual.bg,
+                    borderColor: nextVisual.border,
+                  },
+                ]}
+              >
+
+                <nextVisual.Icon
+                  size={30}
+                  color={nextVisual.fg}
+                  strokeWidth={2}
+                />
+
               </View>
 
-              <View style={styles.heroMeta}>
-                <Clock size={14} color={C.onDarkAccent} />
-                <Text style={[S.heroText, styles.shrink]}>
-                  {formatTime(next.start)}
+              <View style={[S.flexOne, styles.nextInfo]}>
+
+                <Text
+                  style={styles.nextTitle}
+                  numberOfLines={2}
+                  maxFontSizeMultiplier={1.3}
+                >
+                  {nextVisual.label}
                 </Text>
+
+                <View style={styles.nextMeta}>
+                  <CalendarDays size={15} color={C.primary} />
+                  <Text style={[styles.nextMetaText, styles.shrink]}>
+                    {formatDate(next.date)}
+                  </Text>
+                </View>
+
+                <View style={styles.nextMeta}>
+                  <Clock size={15} color={C.primary} />
+                  <Text style={[styles.nextMetaText, styles.shrink]}>
+                    {formatTime(next.start)}
+                  </Text>
+                </View>
+
               </View>
 
             </View>
 
-          </View>
+            <View style={styles.nextCountdown}>
 
-          <View style={styles.countdownPanel}>
-            <Text style={[S.calendarHeroCountdown, styles.countdownText]}>
-              {countdownText} remaining
-            </Text>
-          </View>
+              <Text style={styles.nextCountdownCaption}>
+                Time until your shift
+              </Text>
 
-          {!!next.area && (
-
-            <View style={styles.heroMeta}>
-
-              <MapPin
-                size={16}
-                color={C.onDarkAccent}
-              />
-
-              <Text style={[S.heroText, styles.shrink]}>
-                {next.area}
+              <Text
+                style={styles.nextCountdownValue}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.7}
+                maxFontSizeMultiplier={1.3}
+              >
+                {countdownText} remaining
               </Text>
 
             </View>
 
-          )}
+            {!!next.area && (
+
+              <View style={styles.nextArea}>
+
+                <View style={styles.nextAreaIcon}>
+                  <MapPin
+                    size={18}
+                    color={C.primary}
+                  />
+                </View>
+
+                <View style={S.flexOne}>
+
+                  <Text style={styles.nextAreaCaption}>
+                    Clinical assignment
+                  </Text>
+
+                  <Text style={styles.nextAreaText}>
+                    {next.area}
+                  </Text>
+
+                </View>
+
+              </View>
+
+            )}
+
+          </View>
 
         </View>
 
       )}
+
+
+      {/* ---------- Sponsored advertisement ---------- */}
+
+
+        {/* <View >
+          <BannerAd />
+        </View> */}
+
+
+      {/* ---------- Selected date details ---------- */}
 
       {/* ---------- Monthly statistics ---------- */}
 
@@ -618,7 +692,7 @@ export default function CalendarScreen({
 
       </Card>
 
-      {/* ---------- Selected date details ---------- */}
+
 
       {selected && selectedVisual && (
 
@@ -963,34 +1037,130 @@ const styles = StyleSheet.create({
   },
 
   // Upcoming duty
-  heroLabelRow: {
+  nextCard: {
+    backgroundColor: C.card,
+    borderRadius: RADIUS.xxl,
+    borderWidth: 1,
+    borderColor: C.border,
+    overflow: 'hidden',
+    ...SHADOW.card,
+  },
+  nextStrip: {
+    height: 6,
+  },
+  nextBody: {
+    padding: 16,
+    gap: 14,
+  },
+  nextTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    justifyContent: 'space-between',
+    gap: 10,
   },
-  heroIcon: {
-    borderWidth: 2,
-    borderColor: 'rgba(255, 255, 255, 0.35)',
+  nextCaption: {
+    fontSize: 13,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+    color: C.primary,
   },
-  heroInfo: {
-    gap: 3,
+  nextCode: {
+    minWidth: 40,
+    alignItems: 'center',
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
   },
-  heroMeta: {
+  nextCodeText: {
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  nextMain: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  nextIcon: {
+    width: 66,
+    height: 66,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nextInfo: {
+    gap: 4,
+  },
+  nextTitle: {
+    fontSize: 22,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+    lineHeight: 28,
+    color: C.text,
+  },
+  nextMeta: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
   },
-  countdownPanel: {
-    backgroundColor: C.darkRaised,
-    borderRadius: RADIUS.md,
-    paddingVertical: 11,
+  nextMetaText: {
+    fontSize: 14.5,
+    fontWeight: '600',
+    color: C.muted,
+    fontVariant: ['tabular-nums'],
+  },
+  nextCountdown: {
+    alignItems: 'center',
+    gap: 2,
+    backgroundColor: C.primaryLight,
+    borderRadius: RADIUS.lg,
+    borderWidth: 1,
+    borderColor: C.primaryBorder,
+    paddingVertical: 12,
     paddingHorizontal: 12,
   },
-  countdownText: {
-    fontSize: 18,
+  nextCountdownCaption: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: C.muted,
+  },
+  nextCountdownValue: {
+    fontSize: 24,
     fontWeight: '800',
-    lineHeight: 25,
+    letterSpacing: -0.4,
+    lineHeight: 31,
+    color: C.primaryDark,
     textAlign: 'center',
+    fontVariant: ['tabular-nums'],
+  },
+  nextArea: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    backgroundColor: C.surfaceSoft,
+    borderRadius: RADIUS.lg,
+    borderWidth: 1,
+    borderColor: C.border,
+    padding: 11,
+  },
+  nextAreaIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 13,
+    backgroundColor: C.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nextAreaCaption: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: C.muted,
+  },
+  nextAreaText: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: C.text,
   },
 
   // Monthly statistics

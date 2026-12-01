@@ -75,7 +75,8 @@ function preparationTime(alarm, start) {
 // =====================================================================
 
 // Decorative heartbeat trace. react-native-svg is already required by lucide.
-function PulseLine() {
+// The colour defaults to the original accent, so existing uses look the same.
+function PulseLine({color = C.accent}) {
   return (
     <View
       accessibilityElementsHidden
@@ -83,7 +84,7 @@ function PulseLine() {
       <Svg width="100%" height={34} viewBox="0 0 320 34" preserveAspectRatio="none">
         <Path
           d="M0 18H92l8-5 8 5h16l6 7 9-22 10 29 8-14h18l11-8 11 8H320"
-          stroke={C.accent}
+          stroke={color}
           strokeWidth={2}
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -99,7 +100,7 @@ function HeroDetail({icon: Icon, label, value, wide}) {
   return (
     <View style={[styles.detail, wide && styles.detailWide]}>
       <View style={styles.detailHeader}>
-        <Icon size={14} color={C.onDarkAccent} />
+        <Icon size={14} color={C.primary} />
         <Text style={styles.detailLabel}>{label}</Text>
       </View>
       <Text style={styles.detailValue} numberOfLines={2}>{value}</Text>
@@ -202,61 +203,81 @@ export default function HomeScreen({
       </View>
 
       {/* ---------- Next shift ---------- */}
-      <View style={S.hero}>
-        <View style={S.homeHeroTop}>
-          <View style={styles.heroLabelRow}>
-            {next ? <View style={S.liveDot} /> : null}
-            <Text style={S.heroLabel}>Next confirmed shift</Text>
-          </View>
-          <View style={S.homeHeroIcon}>
-            <ShiftIcon size={23} color={C.onDarkAccent} />
-          </View>
-        </View>
+      <View style={styles.nextCard}>
+        {/* Colour strip: follows the shift type (day or night) */}
+        <View
+          style={[
+            styles.nextStrip,
+            {backgroundColor: next ? shiftColors.text : C.primaryBorder},
+          ]}
+        />
 
-        <View style={styles.titleRow}>
-          <Text style={[S.heroTitle, styles.heroTitle]} maxFontSizeMultiplier={1.3}>
-            {shiftTitle}
-          </Text>
-          {next && next.code ? (
+        <View style={styles.nextBody}>
+          <View style={styles.nextTop}>
+            <Text style={styles.nextCaption}>Next confirmed shift</Text>
+
+            {next && next.code ? (
+              <View
+                style={[
+                  S.shiftBadge,
+                  {backgroundColor: shiftColors.bg, borderColor: shiftColors.border},
+                ]}
+                accessible
+                accessibilityLabel={`Shift code ${next.code}`}>
+                <Text style={[S.shiftBadgeText, {color: shiftColors.text}]}>{next.code}</Text>
+              </View>
+            ) : null}
+          </View>
+
+          <View style={styles.titleRow}>
             <View
               style={[
-                S.shiftBadge,
-                {backgroundColor: shiftColors.bg, borderColor: shiftColors.border},
-              ]}
-              accessible
-              accessibilityLabel={`Shift code ${next.code}`}>
-              <Text style={[S.shiftBadgeText, {color: shiftColors.text}]}>{next.code}</Text>
+                styles.nextIcon,
+                next
+                  ? {backgroundColor: shiftColors.bg, borderColor: shiftColors.border}
+                  : styles.nextIconEmpty,
+              ]}>
+              <ShiftIcon size={30} color={next ? shiftColors.text : C.primary} strokeWidth={2} />
             </View>
-          ) : null}
+
+            <Text
+              style={styles.heroTitle}
+              numberOfLines={2}
+              maxFontSizeMultiplier={1.3}
+              accessibilityRole="header">
+              {shiftTitle}
+            </Text>
+          </View>
+
+          {next ? (
+            <>
+              <View style={styles.details}>
+                <HeroDetail icon={CalendarDays} label="Date" value={formatDate(next.date)} wide />
+                <HeroDetail icon={Clock} label="Starts" value={formatTime(next.start)} />
+              </View>
+
+              <View style={styles.countdownPanel}>
+                <Text style={styles.countdownCaption}>Time until your shift</Text>
+                <Text
+                  style={[
+                    styles.countdown,
+                    String(countdownText).length > 14 && styles.countdownLong,
+                  ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.7}
+                  maxFontSizeMultiplier={1.3}>
+                  {countdownText}
+                </Text>
+              </View>
+            </>
+          ) : (
+            <>
+              <Text style={styles.emptyText}>Import a roster or add a shift.</Text>
+              <PulseLine color={C.primary} />
+            </>
+          )}
         </View>
-
-        {next ? (
-          <>
-            <View style={styles.details}>
-              <HeroDetail icon={CalendarDays} label="Date" value={formatDate(next.date)} wide />
-              <HeroDetail icon={Clock} label="Starts" value={formatTime(next.start)} />
-            </View>
-
-            <PulseLine />
-
-            <View style={styles.countdownPanel}>
-              <Text
-                style={[
-                  S.countdown,
-                  styles.countdown,
-                  String(countdownText).length > 14 && styles.countdownLong,
-                ]}
-                maxFontSizeMultiplier={1.3}>
-                {countdownText}
-              </Text>
-            </View>
-          </>
-        ) : (
-          <>
-            <Text style={S.heroText}>Import a roster or add a shift.</Text>
-            <PulseLine />
-          </>
-        )}
       </View>
 
       {/* ---------- Wake-up plan ---------- */}
@@ -387,6 +408,54 @@ const styles = StyleSheet.create({
     color: C.primaryDark,
   },
 
+  // Next shift card
+  nextCard: {
+    backgroundColor: C.card,
+    borderRadius: RADIUS.xxl,
+    borderWidth: 1,
+    borderColor: C.border,
+    overflow: 'hidden',
+    ...SHADOW.card,
+  },
+  nextStrip: {
+    height: 6,
+  },
+  nextBody: {
+    padding: 16,
+    gap: 14,
+  },
+  nextTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  nextCaption: {
+    flexShrink: 1,
+    fontSize: 13,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+    color: C.primary,
+  },
+  nextIcon: {
+    width: 66,
+    height: 66,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nextIconEmpty: {
+    backgroundColor: C.primaryLight,
+    borderColor: C.primaryBorder,
+  },
+  emptyText: {
+    fontSize: 14.5,
+    fontWeight: '600',
+    lineHeight: 21,
+    color: C.muted,
+  },
+
   heroLabelRow: {
     flex: 1,
     flexDirection: 'row',
@@ -396,22 +465,29 @@ const styles = StyleSheet.create({
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 14,
   },
   heroTitle: {
+    flex: 1,
     flexShrink: 1,
+    fontSize: 24,
+    fontWeight: '800',
+    letterSpacing: -0.5,
+    lineHeight: 30,
+    color: C.text,
   },
 
   details: {
     flexDirection: 'row',
     gap: 8,
-    marginTop: 2,
   },
   detail: {
     flex: 1,
     gap: 4,
-    backgroundColor: C.darkRaised,
+    backgroundColor: C.surfaceSoft,
     borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: C.border,
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
@@ -426,24 +502,39 @@ const styles = StyleSheet.create({
   detailLabel: {
     fontSize: 12,
     fontWeight: '600',
-    color: C.onDarkMuted,
+    color: C.muted,
   },
   detailValue: {
     fontSize: 15,
     fontWeight: '800',
     lineHeight: 21,
-    color: C.onDark,
+    color: C.text,
     fontVariant: ['tabular-nums'],
   },
 
   countdownPanel: {
-    borderTopWidth: 1,
-    borderTopColor: C.darkBorder,
-    paddingTop: 10,
+    alignItems: 'center',
+    gap: 2,
+    backgroundColor: C.primaryLight,
+    borderRadius: RADIUS.lg,
+    borderWidth: 1,
+    borderColor: C.primaryBorder,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+  },
+  countdownCaption: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: C.muted,
   },
   countdown: {
-    marginTop: 0,
+    fontSize: 26,
+    fontWeight: '800',
+    letterSpacing: -0.5,
+    lineHeight: 33,
+    color: C.primaryDark,
     textAlign: 'center',
+    fontVariant: ['tabular-nums'],
   },
   countdownLong: {
     fontSize: 23,
